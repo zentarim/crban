@@ -1,0 +1,289 @@
+# crban — Technical Specification
+
+Specification for implementers. Domain language lives in [`CONTEXT.md`](../CONTEXT.md). Architecture decisions live in [`docs/adr/`](./adr/).
+
+crban is a simple Rust one-shot binary (a highly simplified fail2ban analogue) driven by a systemd timer. Each run: Unban expired addresses, scan recent systemd journal messages for one Instance, count IPv4 Occurrences, Ban addresses that reach the threshold, persist state in SQLite, enforce via nftables set elements.
+
+---
+
+## 1. Goals and non-goals
+
+### Goals
+
+- One binary invocation processes exactly one Instance from one TOML config.
+- Read journal messages for a configured unit over a lookback Journal Window.
+- Match messages with a configured regexp; capture IPv4 via named group `ipv4`.
+- Ban by adding an Element to an existing nftables set (`ip` family).
+- Track Violations and Ban Duration in a Ban Ledger (SQLite).
+- Unban when `unban_at` has passed.
+
+### Non-goals (v1)
+
+- Creating nftables tables, sets, chains, or rules (see ADR-0001).
+- IPv6.
+- Multiple Instances per config file or per process.
+- Persistent journal cursor / exactly-once line processing.
+- Free-form ban-duration expression language.
+- Classic iptables / ipset backends.
+- A long-running daemon (timer + oneshot only).
+
+---
+
+## 2. Runtime model
+
+1. systemd timer triggers a oneshot service.
+2. Service runs: `crban --config /path/to/instance.toml`.
+3. Process exits when the run completes (success or failure).
+4. Overlapping runs for the same Instance are serialized with a file lock (ADR-0004).
+
+### Exit codes
+
+| Code | Meaning |
+|------|---------|
+| `0` | Success (including “nothing banned/unbanned”) |
+| non-zero | Config/parse error, lock failure, missing Nft Set, nftables error, or Ban Ledger error |
+
+### Logging
+
+All log output (errors, warnings, informational, debug) **must** go to **stderr**. Do not write logs to stdout. stdout is reserved for future machine-readable output if needed; v1 produces no stdout on success.
+
+Default log filter when `RUST_LOG` is unset: **`warn`** (via `env_logger`). Operators set `RUST_LOG=info` (or finer) for Ban/Unban summaries and routine run detail.
+
+---
+
+## 3. CLI
+
+```
+crban --config <path.toml>
+```
+
+- `--config` is required.
+- No subcommands in v1.
+
+---
+
+## 4. Configuration (TOML)
+
+One file = one Instance. Suggested field names:
+
+| Field | Type | Required | Description |
+|-------|------|----------|-------------|
+| `instance_name` | string | yes | Instance identity; also Ban Ledger table name. Must match `^[A-Za-z_][A-Za-z0-9_]*$` and be at most 64 characters. |
+| `nft_table` | string | yes | nftables table name (`ip` family is hardcoded) |
+| `nft_set` | string | yes | nftables set name within that table |
+| `journal_unit` | string | yes | systemd unit name to filter journal entries |
+| `journal_window_secs` | u64 | yes | Journal Window lookback length in seconds; must be ≥ 1 |
+| `max_occurrence_count` | u64 | yes | Ban when in-window Occurrence count `>=` this value; must be ≥ 1 |
+| `ban_time_secs` | u64 | yes | Base Ban Duration in seconds; must be ≥ 1 |
+| `ban_time_factor` | f64 | yes | Multiplier ≥ 1.0 for exponential growth |
+| `ban_time_max_secs` | u64 | no | Optional cap on Ban Duration; if set, must be ≥ 1 |
+| `regexp` | string | yes | Regex with named capture group `ipv4` |
+| `sqlite_path` | string | yes | Path to Ban Ledger database file |
+
+### Hardcoded / omitted
+
+- **nft family**: always `ip` (IPv4). Not configurable.
+- **Match rule description**: omitted (operator’s nftables ruleset owns policy).
+
+### Example
+
+```toml
+instance_name = "sshd"
+nft_table = "filter"
+nft_set = "crban_sshd"
+journal_unit = "sshd.service"
+journal_window_secs = 600
+max_occurrence_count = 5
+ban_time_secs = 3600
+ban_time_factor = 2.0
+ban_time_max_secs = 86400
+regexp = 'Failed password for .* from (?<ipv4>\\d+\\.\\d+\\.\\d+\\.\\d+)'
+sqlite_path = "/var/lib/crban/crban.db"
+```
+
+---
+
+## 5. Types
+
+| Concept | Type | Notes |
+|---------|------|--------|
+| IPv4 Address | `u32` | Integer host identity (not string). Canonical storage form. |
+| Occurrence counter (in-memory) | `u64` | Per run, per address, within Journal Window |
+| `violations_count` | `u64` | Persisted; incremented by 1 on each Ban |
+| `unban_at` | `u64` | Unix seconds; **`0` = not banned** |
+| `now` | `u64` | Unix seconds at run start (use consistently for the run) |
+
+---
+
+## 6. Ban Ledger (SQLite)
+
+- Crate: **rusqlite** `0.40.1` with feature **`bundled`** (compile SQLite into the binary; do not link system `libsqlite3`).
+- crban creates the DB file, Instance table, and indexes if missing (ADR-0003).
+- Table name = `instance_name`.
+- SQLite `INTEGER` is signed 64-bit (`i64`). Domain types remain `u32` / `u64`; convert only at this boundary (ADR-0003).
+
+### Schema
+
+```sql
+CREATE TABLE IF NOT EXISTS "<instance_name>" (
+  ipv4 INTEGER PRIMARY KEY NOT NULL,  -- domain u32; stored as SQLite INTEGER (i64)
+  violations_count INTEGER NOT NULL,  -- domain u64; stored as SQLite INTEGER (i64)
+  unban_at INTEGER NOT NULL           -- domain u64 unix secs; 0 = not banned; stored as i64
+);
+
+CREATE INDEX IF NOT EXISTS "idx_<instance_name>_unban_at"
+  ON "<instance_name>" (unban_at);
+```
+
+### Integer boundary (ADR-0003)
+
+- **Write (`u64` / `u32` → bind as `i64`):** if the unsigned value is greater than `i64::MAX`, clamp to `i64::MAX` and log a warning to stderr (include Instance, column, original value, clamped value). `u32` IPv4 always fits.
+- **Read (`i64` → domain):** if the stored `INTEGER` is negative, or cannot represent the domain type (e.g. `ipv4` outside `0..=u32::MAX`), fail the run (non-zero). Emit a human-readable stderr diagnostic with: Instance name, `sqlite_path`, table name, column name, IPv4 key (dotted quad, or `n/a` if the primary key itself is invalid), `raw_i64`, expected constraint, and a copy-paste SQL hint (`UPDATE` / `DELETE`) so an operator can repair the row manually.
+
+### Queries (logical)
+
+- **Currently banned?** `SELECT unban_at FROM ... WHERE ipv4 = ?` → banned iff `unban_at > now`.
+- **Expired rows:** `SELECT ipv4 FROM ... WHERE unban_at > 0 AND unban_at <= now`.
+- **After Ban:** upsert row; `violations_count = old + 1` (or `1` if insert); set `unban_at = now + duration`.
+- **After Unban:** set `unban_at = 0`; leave `violations_count` unchanged.
+
+---
+
+## 7. Nftables
+
+- Access via **libnftnl** (FFI).
+- Family: **`ip`** (hardcoded).
+- Target: set `nft_table` / `nft_set`.
+- Operations: add Element (Ban), delete Element (Unban).
+- Set must already exist; if missing → fail non-zero (ADR-0001).
+- crban does not create tables, sets, chains, or verdict rules.
+- **Ban add is idempotent:** if the IPv4 Element is already in the Nft Set, treat that as success and continue to the Ban Ledger write (ADR-0004 drift tolerance). Do not use exclusive-create failure for “already present.”
+- **Unban delete is idempotent:** if the IPv4 Element is already absent from the Nft Set, treat that as success and continue to clear `unban_at` in the Ban Ledger (ADR-0004).
+
+---
+
+## 8. Journal
+
+- Access via **libsystemd** (FFI).
+- Filter: configured `journal_unit` (unit match equivalent to `_SYSTEMD_UNIT=`).
+- Time range: `[now - journal_window_secs, now]` (inclusive bounds as supported by the API).
+- For each entry, read **MESSAGE** only; apply `regexp` with global matching.
+- No persistent cursor; overlapping windows may recount lines (acceptable given Ban gating).
+
+### Regexp rules
+
+- Must define named group **`ipv4`**.
+- Each match with a parseable IPv4 in `ipv4` → one Occurrence for that address.
+- Missing / empty / invalid `ipv4` → skip match (do not fail the run).
+- One MESSAGE may produce multiple Occurrences (several matches and/or several addresses).
+
+---
+
+## 9. Ban Duration
+
+After incrementing `violations_count` for this Ban:
+
+```
+duration = ban_time_secs * ban_time_factor.pow(violations_count)
+if ban_time_max_secs is set:
+  duration = min(duration, ban_time_max_secs)
+unban_at = now + duration_as_u64_secs
+```
+
+Use saturating / explicit overflow handling so duration fits in `u64` seconds. When persisting `unban_at` / `violations_count`, apply the Ban Ledger integer boundary (ADR-0003 / §6).
+
+---
+
+## 10. Run workflow
+
+Let `now` be Unix seconds at process start.
+
+### 10.1 Startup
+
+1. Parse CLI; load and validate TOML (`journal_window_secs`, `max_occurrence_count`, and `ban_time_secs` each ≥ 1; `ban_time_factor` ≥ 1.0; if `ban_time_max_secs` is set, it is ≥ 1).
+2. Validate `instance_name` (`^[A-Za-z_][A-Za-z0-9_]*$`, length ≤ 64); compile regexp; ensure named group `ipv4` exists.
+3. Acquire **per-Instance file lock** at `{dir(sqlite_path)}/crban-<instance_name>.lock` (exclusive, non-blocking). If the lock is held or cannot be created → exit non-zero.
+4. Open Ban Ledger; `CREATE TABLE IF NOT EXISTS` / indexes.
+5. Resolve Nft Set (`ip` / `nft_table` / `nft_set`); fail if missing.
+
+### 10.2 Unban pass (first — ADR-0002)
+
+For each ledger row with `0 < unban_at <= now`:
+
+1. Remove Element from Nft Set (ADR-0004: nft first).
+2. Set `unban_at = 0` in Ban Ledger.
+3. On nft failure: do not clear ledger; fail the run.
+4. On ledger failure after nft success: fail the run (drift possible; next run must tolerate).
+
+### 10.3 Journal scan / Ban pass
+
+In-memory state (fresh each run):
+
+- `counts: Map<u32, u64>` — Occurrence counts
+- `banned_this_run: Set<u32>` — addresses Banned in this invocation (starts **empty**)
+
+For each journal MESSAGE in the Journal Window (oldest→newest or any order; counting is commutative):
+
+1. Globally match `regexp`.
+2. For each valid `ipv4` capture → parse to `u32` → `counts[ip] += 1`.
+3. If `ip ∈ banned_this_run` → skip Ban handling for this address (still may count further Occurrences; optional).
+4. Else if `counts[ip] >= max_occurrence_count`:
+   - Load ledger row (if any). If `unban_at > now` → already banned → skip Ban (do not bump violations / refresh `unban_at`).
+   - Else perform **Ban**:
+     1. Compute new `violations_count` and `unban_at` (Ban Duration).
+     2. Add Element to Nft Set (nft first).
+     3. Upsert Ban Ledger.
+     4. Insert `ip` into `banned_this_run`.
+     5. On failure: same rules as ADR-0004.
+
+### 10.4 Shutdown
+
+Release lock; exit `0` if all steps succeeded.
+
+---
+
+## 11. Consistency and locking (ADR-0004)
+
+| Step | Order | On failure |
+|------|-------|------------|
+| Ban | nft add → ledger upsert | nft fail → no ledger write; **already-present Element → success**; ledger fail after nft → exit non-zero |
+| Unban | nft delete → ledger `unban_at = 0` | nft fail → no ledger write; **already-absent Element → success**; ledger fail after nft → exit non-zero |
+
+- No two-phase commit across nftables and SQLite.
+- File lock prevents interleaved Ban/Unban on the same Instance.
+
+---
+
+## 12. Tech stack
+
+| Concern | Choice |
+|---------|--------|
+| Language | Rust |
+| Ban Ledger | `rusqlite` `0.40.1` with `bundled` |
+| nftables | `libnftnl` via FFI |
+| journal | `libsystemd` via FFI |
+| Config | TOML |
+| Scheduling | systemd timer + oneshot service |
+| Privileged tests | Cargo feature `integration` (not default); see plan / README |
+
+---
+
+## 13. Operator prerequisites
+
+Before crban can Ban effectively, the operator must provide (outside this binary):
+
+1. An `ip` family nftables table and set named in config.
+2. A chain/rule that drops/rejects traffic matching that set.
+3. systemd unit + timer invoking `crban --config ...` with sufficient privileges (e.g. CAP_NET_ADMIN / root as required for nft and journal).
+4. Writable path for `sqlite_path` and the Instance lock file.
+
+---
+
+## 14. Decision index
+
+| ADR | Summary |
+|-----|---------|
+| [0001](./adr/0001-crban-does-not-create-nftables-objects.md) | Do not create nftables objects |
+| [0002](./adr/0002-unban-before-ban.md) | Unban expired before Ban pass |
+| [0003](./adr/0003-crban-owns-ban-ledger.md) | crban owns Ban Ledger; bundled SQLite; INTEGER is i64 at the boundary |
+| [0004](./adr/0004-nft-first-then-ledger.md) | nft first, then ledger; per-Instance lock; idempotent Ban add and Unban delete |
