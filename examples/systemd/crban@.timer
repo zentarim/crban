@@ -1,0 +1,13 @@
+[Unit]
+Description=Periodic crban run for Instance %i
+Requires=crban@%i.service
+
+[Timer]
+OnBootSec=1min
+OnUnitActiveSec=1min
+AccuracySec=10s
+Persistent=true
+Unit=crban@%i.service
+
+[Install]
+WantedBy=timers.target

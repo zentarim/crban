@@ -13,12 +13,20 @@ A single IPv4 address present in an Nft Set.
 _Avoid_: ipset entry, iptables rule (for the banned address itself)
 
 **Ban**:
-The act of adding an IPv4 as an Element to the configured Nft Set, incrementing `violations_count` by one, and setting `unban_at` from Ban Duration — only when the address is not already banned (`unban_at > now` is false). Within a single run, an address is Banned at most once. If the Element is already present in the Nft Set, Ban still proceeds to update the Ban Ledger. The Nft Set is updated before the Ban Ledger; concurrent runs of the same Instance are file-locked.
+The act of adding an IPv4 as an Element to the configured Nft Set, incrementing `violations_count` by one, and setting Ban Clock from Ban Duration — only when the address is not already banned (`ban_clock > now` is false). Within a single run, an address is Banned at most once. If the Element is already present in the Nft Set, Ban still proceeds to update the Ban Ledger. The Nft Set is updated before the Ban Ledger; concurrent runs of the same Instance are file-locked.
 _Avoid_: block, deny, jail (unless later scoped as a synonym)
 
 **Unban**:
-The act of removing an IPv4 Element from the Nft Set and clearing its ban clock (`unban_at = 0`). If the Element is already absent from the Nft Set, Unban still clears `unban_at` in the Ban Ledger. Expired bans are processed at the start of each run, before any Ban.
+The act of removing an IPv4 Element from the Nft Set and recording Unban History by setting Ban Clock to `-now` (wall time of the Unban). If the Element is already absent from the Nft Set, Unban still writes that history in the Ban Ledger. Expired bans are processed at the start of each run, before any Ban.
 _Avoid_: release, expire (as the verb for the action)
+
+**Ban Clock**:
+The Ban Ledger column `ban_clock` (signed `i64`): `> 0` is the Unix-seconds ban expiry; `< 0` is Unban History; `= 0` means no active ban expiry and no Unban History. Ban and Unban never write `0` (positive expiry or `-now` only); `0` is a read-time regime for empty/manual rows.
+_Avoid_: unban_at (as the column or domain field name)
+
+**Unban History**:
+A Ban Clock value strictly less than zero: the negated Unix seconds of the last successful Unban for that IPv4 Address (`ban_clock = -now` at Unban time). Not an active ban expiry; it does not mean currently banned. Observational only — Ban gating and Ban Duration do not read it. A later Ban overwrites it with a positive ban expiry.
+_Avoid_: cleared ban, ban_clock = 0 (as the history marker)
 
 **Instance**:
 A named ban pipeline: one journal unit, one regexp, one Nft Set target, one occurrence threshold, one ban-duration formula, and one SQLite table named after the Instance. The name matches `^[A-Za-z_][A-Za-z0-9_]*$` and is at most 64 characters.
@@ -37,7 +45,7 @@ One successful regexp match on a journal MESSAGE that yields a valid IPv4 Addres
 _Avoid_: hit, match count (when meaning the per-address window counter)
 
 **Ban Ledger**:
-The SQLite store for an Instance: per–IPv4 Address rows of `violations_count` and `unban_at`. crban creates the database file, table (named after the Instance), and indexes if missing. `unban_at = 0` means not currently banned; otherwise Unix seconds.
+The SQLite store for an Instance: per–IPv4 Address rows of `violations_count` and Ban Clock. crban creates the database file, table (named after the Instance), and indexes if missing.
 _Avoid_: database (as the domain name), jail database
 
 **Violation**:
@@ -45,5 +53,5 @@ One Ban applied to an IPv4 Address in an Instance; persisted as `violations_coun
 _Avoid_: offense, strike, hit (when meaning the persisted counter)
 
 **Ban Duration**:
-Time an IPv4 Address stays banned after a Ban: `ban_time_secs * ban_time_factor^violations_count`, optionally capped by `ban_time_max_secs`. `ban_time_secs` is at least 1. `unban_at = now + duration`; `unban_at = 0` means not currently banned.
+Time an IPv4 Address stays banned after a Ban: `ban_time_secs * ban_time_factor^violations_count`, optionally capped by `ban_time_max_secs`. `ban_time_secs` is at least 1. On Ban, Ban Clock = `now + duration` (positive). Currently banned iff `ban_clock > now`.
 _Avoid_: delay extension (as the public name), jail time

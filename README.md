@@ -4,6 +4,142 @@ A systemd-timer-driven ban runner that reads journal lines, counts IPv4 matches,
 
 Use repo-root `tmp/` for local scratch (plans, drafts, etc.); it is gitignored.
 
+## Build dependencies
+
+- Rust toolchain `1.97.0` (see `rust-toolchain.toml`)
+- `libnftnl-dev`, `libmnl-dev` (nftables FFI; pkg-config + bindgen)
+- `libsystemd-dev` (journal FFI; pkg-config + bindgen)
+- clang / libclang (bindgen)
+
+SQLite is linked via `rusqlite` with the `bundled` feature — no system `libsqlite3-dev`.
+
+```bash
+cargo build --release
+```
+
+The binary is `target/release/crban`.
+
+## Operator setup
+
+crban does **not** create nftables tables, sets, chains, or rules. Before it can Ban, you must provide:
+
+1. An `ip` family nftables table and set named in the Instance config.
+2. A chain/rule that drops or rejects traffic matching that set.
+3. A systemd oneshot + timer (or equivalent) that runs `crban --config …` with enough privilege for nftables and journal (often `CAP_NET_ADMIN` / root, and journal read access).
+4. A writable directory for `sqlite_path` and the per-Instance lock file `{dir(sqlite_path)}/crban-<instance_name>.lock`.
+
+### Example nftables objects
+
+Declarative ruleset (table + set + drop rule), aligned with [`examples/sshd.toml`](examples/sshd.toml):
+
+- [`examples/sshd.nft`](examples/sshd.nft)
+
+```bash
+sudo nft -f examples/sshd.nft
+```
+
+If `ip filter` / `input` already exists on the host, merge the `crban_sshd` set and drop rule into your policy instead of loading this file as-is.
+
+Equivalent one-shot commands:
+
+```bash
+sudo nft add table ip filter
+sudo nft add set ip filter crban_sshd '{ type ipv4_addr; }'
+sudo nft add chain ip filter input '{ type filter hook input priority filter; policy accept; }'
+sudo nft add rule ip filter input ip saddr @crban_sshd drop
+```
+
+### Example config and systemd units
+
+- [`examples/sshd.toml`](examples/sshd.toml) — Instance config (SPEC §4 shape)
+- [`examples/sshd.nft`](examples/sshd.nft) — nftables table / set / drop rule for that Instance
+- [`examples/systemd/crban@.service`](examples/systemd/crban@.service) — oneshot template
+- [`examples/systemd/crban@.timer`](examples/systemd/crban@.timer) — timer template
+
+Install sketch (adjust paths for your packaging):
+
+```bash
+sudo install -m755 target/release/crban /usr/local/bin/crban
+sudo install -d /etc/crban /var/lib/crban
+sudo install -m644 examples/sshd.toml /etc/crban/sshd.toml
+sudo install -m644 examples/systemd/crban@.service /etc/systemd/system/
+sudo install -m644 examples/systemd/crban@.timer /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now crban@sshd.timer
+```
+
+Manual one-shot:
+
+```bash
+sudo crban --config /etc/crban/sshd.toml
+# Ban/Unban summary on stderr when verbose:
+sudo env RUST_LOG=info crban --config /etc/crban/sshd.toml
+```
+
+Default log filter is `warn` on **stderr** only (no stdout on success). Overlapping runs for the same Instance are serialized with a non-blocking file lock.
+
+### Monitoring nftables / Ban state
+
+Names below match [`examples/sshd.toml`](examples/sshd.toml) (`ip filter` / `crban_sshd`). Adjust table and set to your config.
+
+```bash
+# Set definition and current Elements (banned IPv4 addresses)
+sudo nft list set ip filter crban_sshd
+
+# Compact element list only
+sudo nft -j list set ip filter crban_sshd | jq '.nftables[] | select(.set) | .set.elem'
+
+# Table overview (sets, chains, rules)
+sudo nft list table ip filter
+
+# Rules that reference the set
+sudo nft list table ip filter | grep -n crban_sshd
+
+# Element count (JSON; needs jq)
+sudo nft -j list set ip filter crban_sshd \
+  | jq '[.nftables[] | select(.set != null) | .set.elem // [] | length] | add // 0'
+
+# Ban Ledger (violations + ban_clock); table name = instance_name
+# Active / expired ban clocks (positive):
+sqlite3 /var/lib/crban/crban.db \
+  "SELECT printf('%d.%d.%d.%d', ipv4>>24&255, ipv4>>16&255, ipv4>>8&255, ipv4&255) AS ip,
+          violations_count,
+          datetime(ban_clock, 'unixepoch') AS ban_until_utc
+   FROM sshd
+   WHERE ban_clock > 0
+   ORDER BY ban_clock;"
+
+# Unban History (negative ban_clock = -unix_secs of last Unban):
+sqlite3 /var/lib/crban/crban.db \
+  "SELECT printf('%d.%d.%d.%d', ipv4>>24&255, ipv4>>16&255, ipv4>>8&255, ipv4&255) AS ip,
+          violations_count,
+          datetime(-ban_clock, 'unixepoch') AS last_unban_utc
+   FROM sshd
+   WHERE ban_clock < 0
+   ORDER BY ban_clock;"
+
+# Timer / last oneshot result
+systemctl status crban@sshd.timer crban@sshd.service
+journalctl -u crban@sshd.service -n 50 --no-pager
+```
+
+## Integration tests
+
+Need root (or sufficient caps/groups) for nftables netlink and a readable system journal.
+Pass your user `PATH`/`HOME` so rustup's `cargo` is found (do not use `sudo -E`):
+
+```bash
+sudo nft add table ip crban_test
+sudo nft add set ip crban_test crban_addrs '{ type ipv4_addr; }'
+sudo env "PATH=$PATH" "HOME=$HOME" \
+  CRBAN_TEST_NFT_TABLE=crban_test \
+  CRBAN_TEST_NFT_SET=crban_addrs \
+  CRBAN_TEST_JOURNAL_UNIT=systemd-journald.service \
+  cargo test --features integration
+```
+
+Normal `cargo test` / `check.sh` never compiles these privileged tests.
+
 ## License
 
 This project is licensed under the [MIT License](LICENSE).

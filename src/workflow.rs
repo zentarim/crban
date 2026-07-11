@@ -1,0 +1,540 @@
+//! Unban-then-Ban workflow with mockable nft and journal backends (SPEC §10).
+
+use std::collections::{HashMap, HashSet};
+
+use thiserror::Error;
+
+use crate::config::Config;
+use crate::duration::ban_duration_secs;
+use crate::ipv4::parse_ipv4;
+use crate::ledger::{BanLedger, LedgerError, unix_secs_to_i64};
+
+/// Nftables backend used by the workflow (resolved set, Ban add, Unban delete).
+pub trait NftBackend {
+    /// Ensure the configured Nft Set exists (ADR-0001: missing → error).
+    fn resolve_set(&mut self, table: &str, set: &str) -> Result<(), NftError>;
+
+    /// Add an IPv4 Element (idempotent: already present → Ok).
+    fn add_element(&mut self, ipv4: u32) -> Result<(), NftError>;
+
+    /// Delete an IPv4 Element (idempotent: already absent → Ok).
+    fn delete_element(&mut self, ipv4: u32) -> Result<(), NftError>;
+}
+
+/// Journal backend: MESSAGE strings in the Journal Window for one unit.
+pub trait JournalBackend {
+    fn messages_in_window(
+        &mut self,
+        unit: &str,
+        window_secs: u64,
+        now: u64,
+    ) -> Result<Vec<String>, JournalError>;
+}
+
+/// Nftables operation failure.
+#[derive(Clone, Debug, Error, Eq, PartialEq)]
+#[error("nftables: {0}")]
+pub struct NftError(pub String);
+
+/// Journal read failure.
+#[derive(Clone, Debug, Error, Eq, PartialEq)]
+#[error("journal: {0}")]
+pub struct JournalError(pub String);
+
+/// Workflow-level errors.
+#[derive(Debug, Error)]
+pub enum WorkflowError {
+    #[error(transparent)]
+    Nft(#[from] NftError),
+    #[error(transparent)]
+    Journal(#[from] JournalError),
+    #[error(transparent)]
+    Ledger(#[from] LedgerError),
+}
+
+/// Summary counters for one workflow run.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct WorkflowStats {
+    pub unbanned: u64,
+    pub banned: u64,
+}
+
+/// Run Unban pass then Ban pass for one Instance (SPEC §10.2–§10.3).
+///
+/// Callers must already hold the Instance lock and have opened the Ban Ledger.
+/// `now` is Unix seconds at run start and is used consistently for the run.
+pub fn run_passes(
+    cfg: &Config,
+    ledger: &BanLedger,
+    nft: &mut impl NftBackend,
+    journal: &mut impl JournalBackend,
+    now: u64,
+) -> Result<WorkflowStats, WorkflowError> {
+    nft.resolve_set(&cfg.nft_table, &cfg.nft_set)?;
+
+    let unbanned = unban_pass(ledger, nft, now)?;
+    let banned = ban_pass(cfg, ledger, nft, journal, now)?;
+    Ok(WorkflowStats { unbanned, banned })
+}
+
+fn unban_pass(
+    ledger: &BanLedger,
+    nft: &mut impl NftBackend,
+    now: u64,
+) -> Result<u64, WorkflowError> {
+    let expired = ledger.expired_ipv4s(now)?;
+    let mut unbanned = 0u64;
+    for ipv4 in expired {
+        // ADR-0004: nft first; on nft failure do not write Unban History.
+        nft.delete_element(ipv4)?;
+        ledger.record_unban(ipv4, now)?;
+        unbanned += 1;
+    }
+    Ok(unbanned)
+}
+
+fn ban_pass(
+    cfg: &Config,
+    ledger: &BanLedger,
+    nft: &mut impl NftBackend,
+    journal: &mut impl JournalBackend,
+    now: u64,
+) -> Result<u64, WorkflowError> {
+    let messages = journal.messages_in_window(&cfg.journal_unit, cfg.journal_window_secs, now)?;
+
+    let mut counts: HashMap<u32, u64> = HashMap::new();
+    let mut banned_this_run: HashSet<u32> = HashSet::new();
+    let mut banned = 0u64;
+
+    for message in messages {
+        for caps in cfg.regexp.captures_iter(&message) {
+            let Some(m) = caps.name("ipv4") else {
+                continue;
+            };
+            let Ok(ip) = parse_ipv4(m.as_str()) else {
+                continue;
+            };
+
+            let count = counts.entry(ip).or_insert(0);
+            *count = count.saturating_add(1);
+
+            if banned_this_run.contains(&ip) {
+                continue;
+            }
+            if *count < cfg.max_occurrence_count {
+                continue;
+            }
+
+            // Already banned in the ledger → skip (do not bump / refresh).
+            if ledger.is_banned(ip, now)? {
+                continue;
+            }
+
+            let old_violations = ledger.get_row(ip)?.map(|r| r.violations_count).unwrap_or(0);
+            let violations_count = old_violations.saturating_add(1);
+            let duration = ban_duration_secs(
+                cfg.ban_time_secs,
+                cfg.ban_time_factor,
+                violations_count,
+                cfg.ban_time_max_secs,
+            );
+            let ban_clock = unix_secs_to_i64(
+                now.saturating_add(duration),
+                ledger.instance_name(),
+                "ban_clock",
+            );
+
+            // ADR-0004: nft first; on nft failure do not write ledger.
+            nft.add_element(ip)?;
+            ledger.upsert_ban(ip, violations_count, ban_clock)?;
+            banned_this_run.insert(ip);
+            banned += 1;
+        }
+    }
+
+    Ok(banned)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+    use std::sync::Mutex;
+
+    use crate::ipv4::format_ipv4;
+
+    #[derive(Clone, Debug, Eq, PartialEq)]
+    enum NftOp {
+        Resolve,
+        Add(u32),
+        Delete(u32),
+    }
+
+    struct MockNft {
+        resolve_ok: bool,
+        elements: HashSet<u32>,
+        fail_add: Option<u32>,
+        fail_delete: Option<u32>,
+        ops: Vec<NftOp>,
+    }
+
+    impl MockNft {
+        fn new() -> Self {
+            Self {
+                resolve_ok: true,
+                elements: HashSet::new(),
+                fail_add: None,
+                fail_delete: None,
+                ops: Vec::new(),
+            }
+        }
+    }
+
+    impl NftBackend for MockNft {
+        fn resolve_set(&mut self, _table: &str, _set: &str) -> Result<(), NftError> {
+            self.ops.push(NftOp::Resolve);
+            if self.resolve_ok {
+                Ok(())
+            } else {
+                Err(NftError("set missing".into()))
+            }
+        }
+
+        fn add_element(&mut self, ipv4: u32) -> Result<(), NftError> {
+            self.ops.push(NftOp::Add(ipv4));
+            if self.fail_add == Some(ipv4) {
+                return Err(NftError(format!("add failed for {ipv4}")));
+            }
+            self.elements.insert(ipv4);
+            Ok(())
+        }
+
+        fn delete_element(&mut self, ipv4: u32) -> Result<(), NftError> {
+            self.ops.push(NftOp::Delete(ipv4));
+            if self.fail_delete == Some(ipv4) {
+                return Err(NftError(format!("delete failed for {ipv4}")));
+            }
+            self.elements.remove(&ipv4);
+            Ok(())
+        }
+    }
+
+    struct MockJournal {
+        messages: Vec<String>,
+        fail: bool,
+        calls: Mutex<u32>,
+    }
+
+    impl MockJournal {
+        fn new(messages: Vec<String>) -> Self {
+            Self {
+                messages,
+                fail: false,
+                calls: Mutex::new(0),
+            }
+        }
+    }
+
+    impl JournalBackend for MockJournal {
+        fn messages_in_window(
+            &mut self,
+            _unit: &str,
+            _window_secs: u64,
+            _now: u64,
+        ) -> Result<Vec<String>, JournalError> {
+            *self.calls.lock().unwrap() += 1;
+            if self.fail {
+                return Err(JournalError("journal unavailable".into()));
+            }
+            Ok(self.messages.clone())
+        }
+    }
+
+    fn fixture(dir: &tempfile::TempDir, max_occurrence_count: u64) -> (Config, BanLedger) {
+        let sqlite = dir.path().join("crban.db");
+        let toml = format!(
+            r#"
+instance_name = "sshd"
+nft_table = "filter"
+nft_set = "crban_sshd"
+journal_unit = "sshd.service"
+journal_window_secs = 600
+max_occurrence_count = {max_occurrence_count}
+ban_time_secs = 3600
+ban_time_factor = 2.0
+ban_time_max_secs = 86400
+regexp = 'from (?<ipv4>\d+\.\d+\.\d+\.\d+)'
+sqlite_path = "{}"
+"#,
+            sqlite.display()
+        );
+        let cfg = Config::parse(&toml).unwrap();
+        let ledger = BanLedger::open(&sqlite, &cfg.instance_name).unwrap();
+        (cfg, ledger)
+    }
+
+    fn ip(dotted: &str) -> u32 {
+        parse_ipv4(dotted).unwrap()
+    }
+
+    #[test]
+    fn missing_set_fails_before_unban_or_journal() {
+        let dir = tempfile::tempdir().unwrap();
+        let (cfg, ledger) = fixture(&dir, 2);
+        let ip1 = ip("192.0.2.1");
+        ledger.upsert_ban(ip1, 1, 50).unwrap(); // would be expired at now=100
+
+        let mut nft = MockNft::new();
+        nft.resolve_ok = false;
+        let mut journal = MockJournal::new(vec!["from 192.0.2.9".into()]);
+
+        let err = run_passes(&cfg, &ledger, &mut nft, &mut journal, 100).unwrap_err();
+        assert!(matches!(err, WorkflowError::Nft(_)));
+        assert_eq!(nft.ops, vec![NftOp::Resolve]);
+        assert_eq!(*journal.calls.lock().unwrap(), 0);
+        // Ledger unchanged (still expired / banned clock set).
+        assert_eq!(ledger.get_row(ip1).unwrap().unwrap().ban_clock, 50);
+    }
+
+    #[test]
+    fn unban_runs_before_ban_and_records_history() {
+        let dir = tempfile::tempdir().unwrap();
+        let (cfg, ledger) = fixture(&dir, 2);
+        let expired = ip("198.51.100.1");
+        let to_ban = ip("203.0.113.1");
+        ledger.upsert_ban(expired, 3, 90).unwrap();
+        let mut nft = MockNft::new();
+        nft.elements.insert(expired);
+        let mut journal = MockJournal::new(vec![
+            format!("from {}", format_ipv4(to_ban)),
+            format!("from {}", format_ipv4(to_ban)),
+        ]);
+
+        let stats = run_passes(&cfg, &ledger, &mut nft, &mut journal, 100).unwrap();
+        assert_eq!(stats.unbanned, 1);
+        assert_eq!(stats.banned, 1);
+        assert_eq!(ledger.get_row(expired).unwrap().unwrap().ban_clock, -100);
+        assert_eq!(
+            ledger.get_row(expired).unwrap().unwrap().violations_count,
+            3
+        );
+        assert!(ledger.is_banned(to_ban, 100).unwrap());
+        assert!(nft.elements.contains(&to_ban));
+        assert!(!nft.elements.contains(&expired));
+        assert_eq!(nft.ops[0], NftOp::Resolve);
+        assert_eq!(nft.ops[1], NftOp::Delete(expired));
+        assert!(nft.ops.iter().any(|op| op == &NftOp::Add(to_ban)));
+        let delete_pos = nft
+            .ops
+            .iter()
+            .position(|op| op == &NftOp::Delete(expired))
+            .unwrap();
+        let add_pos = nft
+            .ops
+            .iter()
+            .position(|op| op == &NftOp::Add(to_ban))
+            .unwrap();
+        assert!(delete_pos < add_pos);
+    }
+
+    #[test]
+    fn unban_nft_failure_leaves_ledger_ban_clock() {
+        let dir = tempfile::tempdir().unwrap();
+        let (cfg, ledger) = fixture(&dir, 5);
+        let expired = ip("192.0.2.10");
+        ledger.upsert_ban(expired, 2, 80).unwrap();
+        let mut nft = MockNft::new();
+        nft.fail_delete = Some(expired);
+        let mut journal = MockJournal::new(vec![]);
+
+        let err = run_passes(&cfg, &ledger, &mut nft, &mut journal, 100).unwrap_err();
+        assert!(matches!(err, WorkflowError::Nft(_)));
+        assert_eq!(ledger.get_row(expired).unwrap().unwrap().ban_clock, 80);
+        assert_eq!(*journal.calls.lock().unwrap(), 0);
+    }
+
+    #[test]
+    fn ban_nft_failure_does_not_write_ledger() {
+        let dir = tempfile::tempdir().unwrap();
+        let (cfg, ledger) = fixture(&dir, 2);
+        let target = ip("192.0.2.20");
+        let mut nft = MockNft::new();
+        nft.fail_add = Some(target);
+        let mut journal = MockJournal::new(vec![
+            format!("from {}", format_ipv4(target)),
+            format!("from {}", format_ipv4(target)),
+        ]);
+
+        let err = run_passes(&cfg, &ledger, &mut nft, &mut journal, 1_000).unwrap_err();
+        assert!(matches!(err, WorkflowError::Nft(_)));
+        assert!(ledger.get_row(target).unwrap().is_none());
+        assert!(!nft.elements.contains(&target));
+    }
+
+    #[test]
+    fn already_banned_skips_without_bumping_violations() {
+        let dir = tempfile::tempdir().unwrap();
+        let (cfg, ledger) = fixture(&dir, 2);
+        let target = ip("192.0.2.30");
+        ledger.upsert_ban(target, 4, 5_000).unwrap(); // still banned at now=1000
+        let mut nft = MockNft::new();
+        nft.elements.insert(target);
+        let mut journal = MockJournal::new(vec![
+            format!("from {}", format_ipv4(target)),
+            format!("from {}", format_ipv4(target)),
+            format!("from {}", format_ipv4(target)),
+        ]);
+
+        let stats = run_passes(&cfg, &ledger, &mut nft, &mut journal, 1_000).unwrap();
+        assert_eq!(stats.banned, 0);
+        let row = ledger.get_row(target).unwrap().unwrap();
+        assert_eq!(row.violations_count, 4);
+        assert_eq!(row.ban_clock, 5_000);
+        assert!(!nft.ops.iter().any(|op| matches!(op, NftOp::Add(_))));
+    }
+
+    #[test]
+    fn banned_this_run_bans_at_most_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let (cfg, ledger) = fixture(&dir, 2);
+        let target = ip("192.0.2.40");
+        let mut nft = MockNft::new();
+        // Five occurrences → would exceed threshold repeatedly without banned_this_run.
+        let mut journal = MockJournal::new(
+            (0..5)
+                .map(|_| format!("from {}", format_ipv4(target)))
+                .collect(),
+        );
+
+        let stats = run_passes(&cfg, &ledger, &mut nft, &mut journal, 1_000).unwrap();
+        assert_eq!(stats.banned, 1);
+        assert_eq!(
+            nft.ops
+                .iter()
+                .filter(|op| matches!(op, NftOp::Add(_)))
+                .count(),
+            1
+        );
+        let row = ledger.get_row(target).unwrap().unwrap();
+        assert_eq!(row.violations_count, 1);
+        // ban_time_secs * 2^1 = 7200
+        assert_eq!(row.ban_clock, 1_000 + 7_200);
+    }
+
+    #[test]
+    fn invalid_ipv4_capture_is_skipped() {
+        let dir = tempfile::tempdir().unwrap();
+        // Custom regexp that can capture garbage as "ipv4".
+        let sqlite = dir.path().join("crban.db");
+        let cfg = Config::parse(&format!(
+            r#"
+instance_name = "sshd"
+nft_table = "filter"
+nft_set = "crban_sshd"
+journal_unit = "sshd.service"
+journal_window_secs = 600
+max_occurrence_count = 1
+ban_time_secs = 60
+ban_time_factor = 1.0
+regexp = 'from (?<ipv4>\S+)'
+sqlite_path = "{}"
+"#,
+            sqlite.display()
+        ))
+        .unwrap();
+        let ledger = BanLedger::open(&sqlite, &cfg.instance_name).unwrap();
+        let mut nft = MockNft::new();
+        let mut journal = MockJournal::new(vec![
+            "from not-an-ip".into(),
+            "from 999.0.0.1".into(),
+            format!("from {}", format_ipv4(ip("192.0.2.50"))),
+        ]);
+
+        let stats = run_passes(&cfg, &ledger, &mut nft, &mut journal, 100).unwrap();
+        assert_eq!(stats.banned, 1);
+        assert!(ledger.get_row(ip("192.0.2.50")).unwrap().is_some());
+        assert_eq!(nft.elements.len(), 1);
+    }
+
+    #[test]
+    fn one_message_can_yield_multiple_occurrences() {
+        let dir = tempfile::tempdir().unwrap();
+        let (cfg, ledger) = fixture(&dir, 2);
+        let a = ip("192.0.2.60");
+        let b = ip("192.0.2.61");
+        let mut nft = MockNft::new();
+        let mut journal = MockJournal::new(vec![format!(
+            "from {} and from {}",
+            format_ipv4(a),
+            format_ipv4(b)
+        )]);
+        // Only one occurrence each → neither banned yet.
+        let stats = run_passes(&cfg, &ledger, &mut nft, &mut journal, 100).unwrap();
+        assert_eq!(stats.banned, 0);
+
+        // Second message pushes both over threshold.
+        let mut journal = MockJournal::new(vec![
+            format!("from {} and from {}", format_ipv4(a), format_ipv4(b)),
+            format!("from {} and from {}", format_ipv4(a), format_ipv4(b)),
+        ]);
+        let mut nft = MockNft::new();
+        let stats = run_passes(&cfg, &ledger, &mut nft, &mut journal, 100).unwrap();
+        assert_eq!(stats.banned, 2);
+    }
+
+    #[test]
+    fn unban_idempotent_when_element_already_absent() {
+        let dir = tempfile::tempdir().unwrap();
+        let (cfg, ledger) = fixture(&dir, 5);
+        let expired = ip("192.0.2.70");
+        ledger.upsert_ban(expired, 1, 50).unwrap();
+        let mut nft = MockNft::new(); // element not in set
+        let mut journal = MockJournal::new(vec![]);
+
+        let stats = run_passes(&cfg, &ledger, &mut nft, &mut journal, 100).unwrap();
+        assert_eq!(stats.unbanned, 1);
+        assert_eq!(ledger.get_row(expired).unwrap().unwrap().ban_clock, -100);
+        assert_eq!(nft.ops, vec![NftOp::Resolve, NftOp::Delete(expired)]);
+    }
+
+    #[test]
+    fn journal_failure_propagates() {
+        let dir = tempfile::tempdir().unwrap();
+        let (cfg, ledger) = fixture(&dir, 2);
+        let mut nft = MockNft::new();
+        let mut journal = MockJournal::new(vec![]);
+        journal.fail = true;
+        let err = run_passes(&cfg, &ledger, &mut nft, &mut journal, 100).unwrap_err();
+        assert!(matches!(err, WorkflowError::Journal(_)));
+    }
+
+    #[test]
+    fn expired_then_reban_same_address_in_one_run() {
+        let dir = tempfile::tempdir().unwrap();
+        let (cfg, ledger) = fixture(&dir, 2);
+        let target = ip("192.0.2.80");
+        ledger.upsert_ban(target, 2, 50).unwrap(); // expired at now=100
+        let mut nft = MockNft::new();
+        nft.elements.insert(target);
+        let mut journal = MockJournal::new(vec![
+            format!("from {}", format_ipv4(target)),
+            format!("from {}", format_ipv4(target)),
+        ]);
+
+        let stats = run_passes(&cfg, &ledger, &mut nft, &mut journal, 100).unwrap();
+        assert_eq!(stats.unbanned, 1);
+        assert_eq!(stats.banned, 1);
+        let row = ledger.get_row(target).unwrap().unwrap();
+        assert_eq!(row.violations_count, 3);
+        assert!(row.ban_clock > 100);
+        assert!(nft.elements.contains(&target));
+    }
+
+    #[test]
+    fn fixture_sqlite_path_is_under_temp() {
+        let dir = tempfile::tempdir().unwrap();
+        let (cfg, _) = fixture(&dir, 1);
+        assert!(cfg.sqlite_path.starts_with(dir.path()));
+        let _: PathBuf = cfg.sqlite_path.clone();
+    }
+}

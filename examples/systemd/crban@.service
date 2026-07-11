@@ -1,0 +1,17 @@
+[Unit]
+Description=crban oneshot for Instance %i
+After=network-online.target nftables.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+# Config path: /etc/crban/%i.toml (e.g. enable crban@sshd.timer → /etc/crban/sshd.toml).
+ExecStart=/usr/local/bin/crban --config /etc/crban/%i.toml
+# Needs nftables netlink (typically CAP_NET_ADMIN / root) and journal read access
+# (root, or a user in systemd-journal / adm). Narrow User=/capabilities as needed.
+StateDirectory=crban
+# Optional Ban/Unban summaries on stderr:
+# Environment=RUST_LOG=info
+
+[Install]
+WantedBy=multi-user.target

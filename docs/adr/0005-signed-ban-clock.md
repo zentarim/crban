@@ -1,0 +1,3 @@
+# Ban Clock is signed; Unban writes Unban History as `-now`
+
+Ban Clock (`ban_clock`) is a single signed column: `> 0` ban expiry (Unix seconds), `= 0` neither active expiry nor Unban History (read-time only; Ban/Unban never write zero), `< 0` Unban History (`ban_clock = -now` at successful Unban). Unban History is observational only — Ban gating and Ban Duration ignore it; a later Ban overwrites it with a positive expiry. Rejected alternatives: clearing to `0` (loses last-Unban time), negating the prior expiry instead of `-now` (stale if Unban runs late), and a separate history column (extra schema for one timestamp). Domain type is `i64` so the sign regimes match SQLite without a second encoding layer.

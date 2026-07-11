@@ -15,7 +15,7 @@ crban is a simple Rust one-shot binary (a highly simplified fail2ban analogue) d
 - Match messages with a configured regexp; capture IPv4 via named group `ipv4`.
 - Ban by adding an Element to an existing nftables set (`ip` family).
 - Track Violations and Ban Duration in a Ban Ledger (SQLite).
-- Unban when `unban_at` has passed.
+- Unban when Ban Clock (`ban_clock`) has passed (`0 < ban_clock <= now`).
 
 ### Non-goals (v1)
 
@@ -110,7 +110,7 @@ sqlite_path = "/var/lib/crban/crban.db"
 | IPv4 Address | `u32` | Integer host identity (not string). Canonical storage form. |
 | Occurrence counter (in-memory) | `u64` | Per run, per address, within Journal Window |
 | `violations_count` | `u64` | Persisted; incremented by 1 on each Ban |
-| `unban_at` | `u64` | Unix seconds; **`0` = not banned** |
+| `ban_clock` | `i64` | Ban Clock: `> 0` expiry (Unix seconds); `< 0` Unban History (`-now` at Unban); **`0` = no expiry and no history** |
 | `now` | `u64` | Unix seconds at run start (use consistently for the run) |
 
 ---
@@ -120,7 +120,7 @@ sqlite_path = "/var/lib/crban/crban.db"
 - Crate: **rusqlite** `0.40.1` with feature **`bundled`** (compile SQLite into the binary; do not link system `libsqlite3`).
 - crban creates the DB file, Instance table, and indexes if missing (ADR-0003).
 - Table name = `instance_name`.
-- SQLite `INTEGER` is signed 64-bit (`i64`). Domain types remain `u32` / `u64`; convert only at this boundary (ADR-0003).
+- SQLite `INTEGER` is signed 64-bit (`i64`). Domain: `u32` / `u64` for unsigned columns (convert at this boundary); `i64` for Ban Clock (ADR-0003, ADR-0005).
 
 ### Schema
 
@@ -128,24 +128,25 @@ sqlite_path = "/var/lib/crban/crban.db"
 CREATE TABLE IF NOT EXISTS "<instance_name>" (
   ipv4 INTEGER PRIMARY KEY NOT NULL,  -- domain u32; stored as SQLite INTEGER (i64)
   violations_count INTEGER NOT NULL,  -- domain u64; stored as SQLite INTEGER (i64)
-  unban_at INTEGER NOT NULL           -- domain u64 unix secs; 0 = not banned; stored as i64
+  ban_clock INTEGER NOT NULL          -- domain i64; >0 expiry; <0 Unban History; 0 = neither
 );
 
-CREATE INDEX IF NOT EXISTS "idx_<instance_name>_unban_at"
-  ON "<instance_name>" (unban_at);
+CREATE INDEX IF NOT EXISTS "idx_<instance_name>_ban_clock"
+  ON "<instance_name>" (ban_clock);
 ```
 
 ### Integer boundary (ADR-0003)
 
-- **Write (`u64` / `u32` → bind as `i64`):** if the unsigned value is greater than `i64::MAX`, clamp to `i64::MAX` and log a warning to stderr (include Instance, column, original value, clamped value). `u32` IPv4 always fits.
-- **Read (`i64` → domain):** if the stored `INTEGER` is negative, or cannot represent the domain type (e.g. `ipv4` outside `0..=u32::MAX`), fail the run (non-zero). Emit a human-readable stderr diagnostic with: Instance name, `sqlite_path`, table name, column name, IPv4 key (dotted quad, or `n/a` if the primary key itself is invalid), `raw_i64`, expected constraint, and a copy-paste SQL hint (`UPDATE` / `DELETE`) so an operator can repair the row manually.
+- **Write (`u64` / `u32` → bind as `i64`):** if the unsigned value is greater than `i64::MAX`, clamp to `i64::MAX` and log a warning to stderr (include Instance, column, original value, clamped value). `u32` IPv4 always fits. Ban Clock binds as `i64` directly (positive expiry from `now + duration`, or `-now` for Unban History). When deriving `-now`, if `now` exceeds `i64::MAX`, clamp `now` to `i64::MAX` before negating (and warn).
+- **Read unsigned columns (`i64` → domain):** if the stored `INTEGER` is negative, or cannot represent the domain type (e.g. `ipv4` outside `0..=u32::MAX`), fail the run (non-zero). Emit a human-readable stderr diagnostic with: Instance name, `sqlite_path`, table name, column name, IPv4 key (dotted quad, or `n/a` if the primary key itself is invalid), `raw_i64`, expected constraint, and a copy-paste SQL hint (`UPDATE` / `DELETE`) so an operator can repair the row manually.
+- **Read Ban Clock:** accept any `i64` as domain `ban_clock` (sign regimes are meaningful; ADR-0005).
 
 ### Queries (logical)
 
-- **Currently banned?** `SELECT unban_at FROM ... WHERE ipv4 = ?` → banned iff `unban_at > now`.
-- **Expired rows:** `SELECT ipv4 FROM ... WHERE unban_at > 0 AND unban_at <= now`.
-- **After Ban:** upsert row; `violations_count = old + 1` (or `1` if insert); set `unban_at = now + duration`.
-- **After Unban:** set `unban_at = 0`; leave `violations_count` unchanged.
+- **Currently banned?** `SELECT ban_clock FROM ... WHERE ipv4 = ?` → banned iff `ban_clock > now` (Unban History and `0` are never currently banned for realistic `now`).
+- **Expired rows:** `SELECT ipv4 FROM ... WHERE ban_clock > 0 AND ban_clock <= now`.
+- **After Ban:** upsert row; `violations_count = old + 1` (or `1` if insert); set `ban_clock = now + duration` (positive).
+- **After Unban:** set `ban_clock = -now` (Unban History); leave `violations_count` unchanged. Ban and Unban never write `ban_clock = 0`; zero remains a valid read-time regime only.
 
 ---
 
@@ -158,7 +159,7 @@ CREATE INDEX IF NOT EXISTS "idx_<instance_name>_unban_at"
 - Set must already exist; if missing → fail non-zero (ADR-0001).
 - crban does not create tables, sets, chains, or verdict rules.
 - **Ban add is idempotent:** if the IPv4 Element is already in the Nft Set, treat that as success and continue to the Ban Ledger write (ADR-0004 drift tolerance). Do not use exclusive-create failure for “already present.”
-- **Unban delete is idempotent:** if the IPv4 Element is already absent from the Nft Set, treat that as success and continue to clear `unban_at` in the Ban Ledger (ADR-0004).
+- **Unban delete is idempotent:** if the IPv4 Element is already absent from the Nft Set, treat that as success and continue to write Unban History (`ban_clock = -now`) in the Ban Ledger (ADR-0004).
 
 ---
 
@@ -187,10 +188,10 @@ After incrementing `violations_count` for this Ban:
 duration = ban_time_secs * ban_time_factor.pow(violations_count)
 if ban_time_max_secs is set:
   duration = min(duration, ban_time_max_secs)
-unban_at = now + duration_as_u64_secs
+ban_clock = now + duration_as_u64_secs   -- positive i64 Ban Clock (clamp at boundary if needed)
 ```
 
-Use saturating / explicit overflow handling so duration fits in `u64` seconds. When persisting `unban_at` / `violations_count`, apply the Ban Ledger integer boundary (ADR-0003 / §6).
+Use saturating / explicit overflow handling so duration fits in `u64` seconds before conversion to Ban Clock. When persisting `ban_clock` / `violations_count`, apply the Ban Ledger integer boundary (ADR-0003 / §6).
 
 ---
 
@@ -208,11 +209,11 @@ Let `now` be Unix seconds at process start.
 
 ### 10.2 Unban pass (first — ADR-0002)
 
-For each ledger row with `0 < unban_at <= now`:
+For each ledger row with `0 < ban_clock <= now`:
 
 1. Remove Element from Nft Set (ADR-0004: nft first).
-2. Set `unban_at = 0` in Ban Ledger.
-3. On nft failure: do not clear ledger; fail the run.
+2. Set `ban_clock = -now` (Unban History) in Ban Ledger.
+3. On nft failure: do not update ledger; fail the run.
 4. On ledger failure after nft success: fail the run (drift possible; next run must tolerate).
 
 ### 10.3 Journal scan / Ban pass
@@ -228,9 +229,9 @@ For each journal MESSAGE in the Journal Window (oldest→newest or any order; co
 2. For each valid `ipv4` capture → parse to `u32` → `counts[ip] += 1`.
 3. If `ip ∈ banned_this_run` → skip Ban handling for this address (still may count further Occurrences; optional).
 4. Else if `counts[ip] >= max_occurrence_count`:
-   - Load ledger row (if any). If `unban_at > now` → already banned → skip Ban (do not bump violations / refresh `unban_at`).
+   - Load ledger row (if any). If `ban_clock > now` → already banned → skip Ban (do not bump violations / refresh Ban Clock).
    - Else perform **Ban**:
-     1. Compute new `violations_count` and `unban_at` (Ban Duration).
+     1. Compute new `violations_count` and positive `ban_clock` (Ban Duration).
      2. Add Element to Nft Set (nft first).
      3. Upsert Ban Ledger.
      4. Insert `ip` into `banned_this_run`.
@@ -247,7 +248,7 @@ Release lock; exit `0` if all steps succeeded.
 | Step | Order | On failure |
 |------|-------|------------|
 | Ban | nft add → ledger upsert | nft fail → no ledger write; **already-present Element → success**; ledger fail after nft → exit non-zero |
-| Unban | nft delete → ledger `unban_at = 0` | nft fail → no ledger write; **already-absent Element → success**; ledger fail after nft → exit non-zero |
+| Unban | nft delete → ledger `ban_clock = -now` | nft fail → no ledger write; **already-absent Element → success**; ledger fail after nft → exit non-zero |
 
 - No two-phase commit across nftables and SQLite.
 - File lock prevents interleaved Ban/Unban on the same Instance.
@@ -285,5 +286,6 @@ Before crban can Ban effectively, the operator must provide (outside this binary
 |-----|---------|
 | [0001](./adr/0001-crban-does-not-create-nftables-objects.md) | Do not create nftables objects |
 | [0002](./adr/0002-unban-before-ban.md) | Unban expired before Ban pass |
-| [0003](./adr/0003-crban-owns-ban-ledger.md) | crban owns Ban Ledger; bundled SQLite; INTEGER is i64 at the boundary |
+| [0003](./adr/0003-crban-owns-ban-ledger.md) | crban owns Ban Ledger; bundled SQLite; INTEGER is i64 at the boundary; Ban Clock is domain `i64` |
 | [0004](./adr/0004-nft-first-then-ledger.md) | nft first, then ledger; per-Instance lock; idempotent Ban add and Unban delete |
+| [0005](./adr/0005-signed-ban-clock.md) | Ban Clock sign regimes; Unban writes Unban History as `-now` |
