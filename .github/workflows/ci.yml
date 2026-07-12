@@ -1,0 +1,77 @@
+name: ci
+
+on:
+  push:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            clang \
+            libclang-dev \
+            libmnl-dev \
+            libnftnl-dev \
+            libsystemd-dev \
+            nftables \
+            pkg-config
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@1.97.0
+        with:
+          components: clippy
+
+      - name: Precreate nftables test set
+        run: |
+          sudo nft add table ip crban_test
+          sudo nft add set ip crban_test crban_addrs '{ type ipv4_addr; }'
+
+      - name: Lint
+        run: make lint
+
+      - name: Test (unit + integration)
+        run: make test
+
+  deb:
+    if: github.ref == 'refs/heads/main'
+    needs: check
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            clang \
+            libclang-dev \
+            libmnl-dev \
+            libnftnl-dev \
+            libsystemd-dev \
+            pkg-config
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@1.97.0
+
+      - name: Install cargo-deb
+        run: cargo install cargo-deb --locked
+
+      - name: Build .deb
+        run: cargo deb
+
+      - name: Upload .deb artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: crban-deb-${{ github.sha }}
+          path: target/debian/*.deb
+          if-no-files-found: error
