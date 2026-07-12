@@ -24,6 +24,14 @@ fn ban_info_line(
     )
 }
 
+/// Stderr `info` line for one Unban (key=value; SPEC logging style).
+fn unban_info_line(instance: &str, ipv4: u32, unbanned_at: u64) -> String {
+    format!(
+        "instance={instance} unban ipv4={} unbanned_at={unbanned_at}",
+        format_ipv4(ipv4)
+    )
+}
+
 /// Nftables backend used by the workflow (resolved set, Ban add, Unban delete).
 pub trait NftBackend {
     /// Ensure the configured Nft Set exists (ADR-0001: missing → error).
@@ -131,6 +139,7 @@ fn unban_pass(
         // ADR-0004: nft first; on nft failure do not write Unban History.
         nft.delete_element(ipv4)?;
         ledger.record_unban(ipv4, now)?;
+        info!("{}", unban_info_line(ledger.instance_name(), ipv4, now));
         unbanned += 1;
     }
     Ok(unbanned)
@@ -472,6 +481,12 @@ sqlite_path = "{}"
             line,
             "instance=ssh ban ipv4=192.0.2.77 violations_count=3 ban_clock=8200 duration_secs=7200"
         );
+    }
+
+    #[test]
+    fn unban_info_line_includes_instance_ip_and_unbanned_at() {
+        let line = unban_info_line("ssh", ip("198.51.100.1"), 100);
+        assert_eq!(line, "instance=ssh unban ipv4=198.51.100.1 unbanned_at=100");
     }
 
     #[test]

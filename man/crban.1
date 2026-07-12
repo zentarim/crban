@@ -154,7 +154,14 @@ At
 .B info
 and above,
 .B exec
-logs each Ban
+and
+.B sync
+log each Unban
+.RI ( instance= ,
+.IR ipv4= ,
+.IR unbanned_at= );
+.B exec
+also logs each Ban
 .RI ( instance= ,
 .IR ipv4= ,
 .IR violations_count= ,
