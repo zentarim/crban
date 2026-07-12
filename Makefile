@@ -2,7 +2,10 @@ SHELL := /bin/bash
 .DEFAULT_GOAL := all
 
 CARGO_VALGRIND_VERSION := 2.4.1
-VALGRINDFLAGS := --suppressions=$(CURDIR)/valgrind.supp
+# Strict Memcheck: full leak search; report and fail on all leak kinds
+# (definite, indirect, possible, reachable). cargo-valgrind still applies its
+# Rust std suppressions; project ones live in valgrind.supp.
+VALGRINDFLAGS := --leak-check=full --show-leak-kinds=all --errors-for-leak-kinds=all --suppressions=$(CURDIR)/valgrind.supp
 export VALGRINDFLAGS
 
 all: lint unit-test test release
