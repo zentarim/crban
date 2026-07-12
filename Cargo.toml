@@ -48,6 +48,9 @@ assets = [
 default = []
 integration = []
 
+[lints.rust]
+dead_code = "deny"
+
 [dependencies]
 clap = { version = "4.6.1", features = ["derive"] }
 env_logger = "0.11.11"

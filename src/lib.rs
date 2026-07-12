@@ -128,8 +128,3 @@ pub fn run_sync(config_path: &Path) -> Result<SyncStats, RunError> {
     );
     Ok(stats)
 }
-
-/// Alias kept for callers that still say `run` meaning `exec`.
-pub fn run(config_path: &Path) -> Result<WorkflowStats, RunError> {
-    run_exec(config_path)
-}
