@@ -107,7 +107,8 @@ pub fn run_passes(
     nft.resolve_set(&cfg.nft_table, &cfg.nft_set)?;
 
     let unbanned = unban_pass(ledger, nft, now)?;
-    let banned = ban_pass(cfg, ledger, nft, journal, now)?;
+    let messages = journal.messages_in_window(&cfg.journal_unit, cfg.journal_window_secs, now)?;
+    let banned = ban_pass(cfg, ledger, nft, messages, now)?;
     Ok(WorkflowStats { unbanned, banned })
 }
 
@@ -164,11 +165,9 @@ fn ban_pass(
     cfg: &Config,
     ledger: &BanLedger,
     nft: &mut impl NftBackend,
-    journal: &mut impl JournalBackend,
+    messages: Vec<String>,
     now: u64,
 ) -> Result<u64, WorkflowError> {
-    let messages = journal.messages_in_window(&cfg.journal_unit, cfg.journal_window_secs, now)?;
-
     let mut counts: HashMap<u32, u64> = HashMap::new();
     let mut banned_this_run: HashSet<u32> = HashSet::new();
     let mut banned = 0u64;
