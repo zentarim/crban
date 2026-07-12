@@ -56,6 +56,7 @@ sudo nft add rule ip filter input ip saddr @crban_sshd drop
 - [`examples/systemd/crban@.service`](examples/systemd/crban@.service) — oneshot template (`exec`)
 - [`examples/systemd/crban@.timer`](examples/systemd/crban@.timer) — timer template
 - [`examples/systemd/crban-sync@.service`](examples/systemd/crban-sync@.service) — boot Sync oneshot (restore Elements after reboot)
+- [`examples/bash-completion/crban`](examples/bash-completion/crban) — bash completion for `--command` / `--config`
 
 Install sketch (adjust paths for your packaging):
 
@@ -66,9 +67,17 @@ sudo install -m644 examples/sshd.toml /etc/crban/sshd.toml
 sudo install -m644 examples/systemd/crban@.service /etc/systemd/system/
 sudo install -m644 examples/systemd/crban@.timer /etc/systemd/system/
 sudo install -m644 examples/systemd/crban-sync@.service /etc/systemd/system/
+sudo install -m644 examples/bash-completion/crban \
+  /usr/share/bash-completion/completions/crban
 sudo systemctl daemon-reload
 sudo systemctl enable --now crban@sshd.timer
 sudo systemctl enable --now crban-sync@sshd.service
+```
+
+For the current shell only (no system install):
+
+```bash
+source examples/bash-completion/crban
 ```
 
 Manual one-shot:

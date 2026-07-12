@@ -1,0 +1,59 @@
+# bash completion for crban
+# Install: sudo install -m644 examples/bash-completion/crban \
+#   /usr/share/bash-completion/completions/crban
+# Or: source examples/bash-completion/crban
+
+_crban() {
+	local cur prev words cword
+	# Prefer bash-completion helpers when available.
+	if declare -F _init_completion >/dev/null 2>&1; then
+		_init_completion || return
+	else
+		COMPREPLY=()
+		cur="${COMP_WORDS[COMP_CWORD]}"
+		prev="${COMP_WORDS[COMP_CWORD - 1]}"
+	fi
+
+	case "${prev}" in
+	--command)
+		COMPREPLY=($(compgen -W "exec sync active history" -- "${cur}"))
+		return
+		;;
+	--config)
+		# Prefer Instance TOML configs; fall back to any path.
+		local files
+		files=$(compgen -f -X '!*.toml' -- "${cur}")
+		if [[ -n ${files} ]]; then
+			COMPREPLY=(${files})
+		else
+			COMPREPLY=($(compgen -f -- "${cur}"))
+		fi
+		# Complete directories so the user can navigate into them.
+		COMPREPLY+=($(compgen -d -- "${cur}"))
+		return
+		;;
+	esac
+
+	if [[ ${cur} == -* ]]; then
+		COMPREPLY=($(compgen -W "--command --config --help -h" -- "${cur}"))
+		return
+	fi
+
+	# Suggest flags that are not already on the command line.
+	local opts=()
+	local has_command=0 has_config=0
+	local w
+	for w in "${COMP_WORDS[@]}"; do
+		case "${w}" in
+		--command) has_command=1 ;;
+		--config) has_config=1 ;;
+		esac
+	done
+	((has_command)) || opts+=(--command)
+	((has_config)) || opts+=(--config)
+	opts+=(--help -h)
+
+	COMPREPLY=($(compgen -W "${opts[*]}" -- "${cur}"))
+}
+
+complete -F _crban crban
