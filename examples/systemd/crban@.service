@@ -5,7 +5,7 @@ Wants=network-online.target
 
 [Service]
 Type=oneshot
-# Config path: /etc/crban/%i.toml (e.g. enable crban@sshd.timer → /etc/crban/sshd.toml).
+# Config path: /etc/crban/%i.toml (e.g. enable crban@ssh.timer → /etc/crban/ssh.toml).
 ExecStart=/usr/bin/crban --command exec --config /etc/crban/%i.toml
 # Needs nftables netlink (typically CAP_NET_ADMIN / root) and journal read access
 # (root, or a user in systemd-journal / adm). Narrow User=/capabilities as needed.

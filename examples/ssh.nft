@@ -1,25 +1,25 @@
 #!/usr/sbin/nft -f
-# Example nftables objects for the sshd Instance (matches examples/sshd.toml).
+# Example nftables objects for the ssh Instance (matches examples/ssh.toml).
 #
 # Creates:
 #   table ip filter
-#   set   ip filter crban_sshd   (IPv4 Elements managed by crban)
+#   set   ip filter crban_ssh   (IPv4 Elements managed by crban)
 #   chain ip filter input        (drop sources in that set)
 #
 # Load:
-#   sudo nft -f examples/sshd.nft
+#   sudo nft -f examples/ssh.nft
 #
 # Warning: if you already have `table ip filter` / an `input` chain, merge the
 # set and drop rule into your existing policy instead of loading this file
 # blindly. crban never creates these objects; it only adds/removes set elements.
 
 table ip filter {
-	set crban_sshd {
+	set crban_ssh {
 		type ipv4_addr
 	}
 
 	chain input {
 		type filter hook input priority filter; policy accept;
-		ip saddr @crban_sshd drop
+		ip saddr @crban_ssh drop
 	}
 }

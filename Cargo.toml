@@ -27,8 +27,8 @@ maintainer-scripts = "debian/"
 assets = [
     ["target/release/crban", "usr/bin/", "755"],
     ["README.md", "usr/share/doc/crban/README.md", "644"],
-    ["examples/sshd.toml", "usr/share/doc/crban/examples/", "644"],
-    ["examples/sshd.nft", "usr/share/doc/crban/examples/", "644"],
+    ["examples/ssh.toml", "usr/share/doc/crban/examples/", "644"],
+    ["examples/ssh.nft", "usr/share/doc/crban/examples/", "644"],
     ["examples/systemd/crban@.service", "usr/share/doc/crban/examples/systemd/", "644"],
     ["examples/systemd/crban@.timer", "usr/share/doc/crban/examples/systemd/", "644"],
     ["examples/systemd/crban-sync@.service", "usr/share/doc/crban/examples/systemd/", "644"],

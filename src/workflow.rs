@@ -301,10 +301,10 @@ mod tests {
         let sqlite = dir.path().join("crban.db");
         let toml = format!(
             r#"
-instance_name = "sshd"
+instance_name = "ssh"
 nft_table = "filter"
-nft_set = "crban_sshd"
-journal_unit = "sshd.service"
+nft_set = "crban_ssh"
+journal_unit = "ssh.service"
 journal_window_secs = 600
 max_occurrence_count = {max_occurrence_count}
 ban_time_secs = 3600
@@ -475,10 +475,10 @@ sqlite_path = "{}"
         let sqlite = dir.path().join("crban.db");
         let cfg = Config::parse(&format!(
             r#"
-instance_name = "sshd"
+instance_name = "ssh"
 nft_table = "filter"
-nft_set = "crban_sshd"
-journal_unit = "sshd.service"
+nft_set = "crban_ssh"
+journal_unit = "ssh.service"
 journal_window_secs = 600
 max_occurrence_count = 1
 ban_time_secs = 60
