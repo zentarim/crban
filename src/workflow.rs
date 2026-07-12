@@ -2,12 +2,27 @@
 
 use std::collections::{HashMap, HashSet};
 
+use log::info;
 use thiserror::Error;
 
 use crate::config::Config;
 use crate::duration::ban_duration_secs;
-use crate::ipv4::parse_ipv4;
+use crate::ipv4::{format_ipv4, parse_ipv4};
 use crate::ledger::{BanLedger, LedgerError, unix_secs_to_i64};
+
+/// Stderr `info` line for one Ban (key=value; SPEC logging style).
+fn ban_info_line(
+    instance: &str,
+    ipv4: u32,
+    violations_count: u64,
+    ban_clock: i64,
+    duration_secs: u64,
+) -> String {
+    format!(
+        "instance={instance} ban ipv4={} violations_count={violations_count} ban_clock={ban_clock} duration_secs={duration_secs}",
+        format_ipv4(ipv4)
+    )
+}
 
 /// Nftables backend used by the workflow (resolved set, Ban add, Unban delete).
 pub trait NftBackend {
@@ -190,6 +205,16 @@ fn ban_pass(
             // ADR-0004: nft first; on nft failure do not write ledger.
             nft.add_element(ip)?;
             ledger.upsert_ban(ip, violations_count, ban_clock)?;
+            info!(
+                "{}",
+                ban_info_line(
+                    &cfg.instance_name,
+                    ip,
+                    violations_count,
+                    ban_clock,
+                    duration,
+                )
+            );
             banned_this_run.insert(ip);
             banned += 1;
         }
@@ -438,6 +463,15 @@ sqlite_path = "{}"
         assert_eq!(row.violations_count, 4);
         assert_eq!(row.ban_clock, 5_000);
         assert!(!nft.ops.iter().any(|op| matches!(op, NftOp::Add(_))));
+    }
+
+    #[test]
+    fn ban_info_line_includes_instance_ip_and_clock() {
+        let line = ban_info_line("ssh", ip("192.0.2.77"), 3, 1_000 + 7_200, 7_200);
+        assert_eq!(
+            line,
+            "instance=ssh ban ipv4=192.0.2.77 violations_count=3 ban_clock=8200 duration_secs=7200"
+        );
     }
 
     #[test]
