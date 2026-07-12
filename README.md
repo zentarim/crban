@@ -68,7 +68,7 @@ cargo deb
 sudo dpkg -i target/debian/crban_*.deb
 ```
 
-The package installs `/usr/bin/crban`, systemd templates, bash completion, examples under `/usr/share/doc/crban/examples/`, and a copy of the example Instance config at `/etc/crban/ssh.toml` (Debian conffile). It creates `/var/lib/crban` and does **not** enable any Instance. After install:
+The package installs `/usr/bin/crban`, `man crban`, systemd templates, bash completion, examples under `/usr/share/doc/crban/examples/`, and a copy of the example Instance config at `/etc/crban/ssh.toml` (Debian conffile). It creates `/var/lib/crban` and does **not** enable any Instance. After install:
 
 ```bash
 # adjust /etc/crban/ssh.toml; load nftables objects (see examples/ssh.nft)
@@ -89,10 +89,15 @@ sudo install -m644 examples/systemd/crban@.timer /usr/lib/systemd/system/
 sudo install -m644 examples/systemd/crban-sync@.service /usr/lib/systemd/system/
 sudo install -m644 examples/bash-completion/crban \
   /usr/share/bash-completion/completions/crban
+sudo install -d /usr/share/man/man1
+sudo install -m644 man/crban.1 /usr/share/man/man1/crban.1
+sudo mandb -q
 sudo systemctl daemon-reload
 sudo systemctl enable --now crban@ssh.timer
 sudo systemctl enable --now crban-sync@ssh.service
 ```
+
+CLI reference: `man crban` (source: [`man/crban.1`](man/crban.1)).
 
 For the current shell only (no system install):
 

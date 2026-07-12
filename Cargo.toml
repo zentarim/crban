@@ -41,6 +41,7 @@ assets = [
         "usr/share/bash-completion/completions/crban",
         "644",
     ],
+    ["man/crban.1", "usr/share/man/man1/", "644"],
 ]
 
 [features]
