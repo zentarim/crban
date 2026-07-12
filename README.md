@@ -197,6 +197,11 @@ That suite includes nft Element round-trips, journal reads, `--command active` /
 
 Normal `cargo test` / `check.sh` never compiles these privileged tests.
 
+Tests must run single-threaded (`RUST_TEST_THREADS=1` via `.cargo/config.toml`,
+or `--test-threads 1`). Do not raise that above 1: Ban Ledger log-capture tests
+use a process-global logger without locks and can race under parallel harness
+threads.
+
 ## License
 
 This project is licensed under the [MIT License](LICENSE).

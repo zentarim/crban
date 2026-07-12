@@ -236,7 +236,6 @@ fn ban_pass(
 mod tests {
     use super::*;
     use std::path::PathBuf;
-    use std::sync::Mutex;
 
     use crate::ipv4::format_ipv4;
 
@@ -303,7 +302,7 @@ mod tests {
     struct MockJournal {
         messages: Vec<String>,
         fail: bool,
-        calls: Mutex<u32>,
+        calls: u32,
     }
 
     impl MockJournal {
@@ -311,7 +310,7 @@ mod tests {
             Self {
                 messages,
                 fail: false,
-                calls: Mutex::new(0),
+                calls: 0,
             }
         }
     }
@@ -323,7 +322,7 @@ mod tests {
             _window_secs: u64,
             _now: u64,
         ) -> Result<Vec<String>, JournalError> {
-            *self.calls.lock().unwrap() += 1;
+            self.calls += 1;
             if self.fail {
                 return Err(JournalError("journal unavailable".into()));
             }
@@ -372,7 +371,7 @@ sqlite_path = "{}"
         let err = run_passes(&cfg, &ledger, &mut nft, &mut journal, 100).unwrap_err();
         assert!(matches!(err, WorkflowError::Nft(_)));
         assert_eq!(nft.ops, vec![NftOp::Resolve]);
-        assert_eq!(*journal.calls.lock().unwrap(), 0);
+        assert_eq!(journal.calls, 0);
         // Ledger unchanged (still expired / banned clock set).
         assert_eq!(ledger.get_row(ip1).unwrap().unwrap().ban_clock, 50);
     }
@@ -431,7 +430,7 @@ sqlite_path = "{}"
         let err = run_passes(&cfg, &ledger, &mut nft, &mut journal, 100).unwrap_err();
         assert!(matches!(err, WorkflowError::Nft(_)));
         assert_eq!(ledger.get_row(expired).unwrap().unwrap().ban_clock, 80);
-        assert_eq!(*journal.calls.lock().unwrap(), 0);
+        assert_eq!(journal.calls, 0);
     }
 
     #[test]
