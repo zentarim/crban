@@ -182,17 +182,29 @@ impl BanLedger {
 
     /// IPv4 addresses with `0 < ban_clock <= now` (expired bans).
     pub fn expired_ipv4s(&self, now: u64) -> Result<Vec<u32>, LedgerError> {
+        self.ipv4s_where(
+            "ban_clock > 0 AND ban_clock <= ?1",
+            unix_secs_to_i64(now, &self.instance_name, "now"),
+        )
+    }
+
+    /// IPv4 addresses currently banned (`ban_clock > now`).
+    pub fn currently_banned_ipv4s(&self, now: u64) -> Result<Vec<u32>, LedgerError> {
+        self.ipv4s_where(
+            "ban_clock > ?1",
+            unix_secs_to_i64(now, &self.instance_name, "now"),
+        )
+    }
+
+    fn ipv4s_where(&self, where_sql: &str, bind: i64) -> Result<Vec<u32>, LedgerError> {
         let table = self.quoted_table();
-        let sql = format!(
-            "SELECT ipv4 FROM {table} WHERE ban_clock > 0 AND ban_clock <= ?1 ORDER BY ipv4"
-        );
-        let now_i = unix_secs_to_i64(now, &self.instance_name, "now");
+        let sql = format!("SELECT ipv4 FROM {table} WHERE {where_sql} ORDER BY ipv4");
         let mut stmt = self
             .conn
             .prepare(&sql)
             .map_err(|source| self.sqlite_err(source))?;
         let rows = stmt
-            .query_map(params![now_i], |r| r.get::<_, i64>(0))
+            .query_map(params![bind], |r| r.get::<_, i64>(0))
             .map_err(|source| self.sqlite_err(source))?;
 
         let mut out = Vec::new();
@@ -456,6 +468,19 @@ mod tests {
         ledger.record_unban(50, 90).unwrap(); // Unban History: not expired
         let expired = ledger.expired_ipv4s(100).unwrap();
         assert_eq!(expired, vec![10, 20]);
+    }
+
+    #[test]
+    fn currently_banned_ipv4s_selects_still_banned() {
+        let (_dir, ledger) = open_temp("sshd");
+        ledger.upsert_ban(10, 1, 50).unwrap(); // expired at now=100
+        ledger.upsert_ban(20, 1, 100).unwrap(); // expired at now=100 (clock == now)
+        ledger.upsert_ban(30, 1, 0).unwrap();
+        ledger.upsert_ban(40, 1, 200).unwrap(); // currently banned
+        ledger.upsert_ban(50, 1, 80).unwrap();
+        ledger.record_unban(50, 90).unwrap();
+        let banned = ledger.currently_banned_ipv4s(100).unwrap();
+        assert_eq!(banned, vec![40]);
     }
 
     #[test]

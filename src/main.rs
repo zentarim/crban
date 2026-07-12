@@ -14,7 +14,7 @@ use crban::{Command, run_command};
     about = "Ban runner for nftables sets from journal matches"
 )]
 struct Cli {
-    /// Command to run (`exec`, `active`, or `history`)
+    /// Command to run (`exec`, `sync`, `active`, or `history`)
     #[arg(long, value_enum)]
     command: Command,
 

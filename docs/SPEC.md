@@ -45,26 +45,28 @@ crban is a simple Rust one-shot binary (a highly simplified fail2ban analogue) d
 
 ### Logging
 
-All log output (errors, warnings, informational, debug) **must** go to **stderr**. Do not write logs to stdout. stdout is reserved for machine-readable command output (`active` / `history` TSV). `exec` produces no stdout on success.
+All log output (errors, warnings, informational, debug) **must** go to **stderr**. Do not write logs to stdout. stdout is reserved for machine-readable command output (`active` / `history` TSV). `exec` and `sync` produce no stdout on success.
 
-Default log filter when `RUST_LOG` is unset: **`warn`** (via `env_logger`). Operators set `RUST_LOG=info` (or finer) for Ban/Unban summaries and routine run detail.
+Default log filter when `RUST_LOG` is unset: **`warn`** (via `env_logger`). Operators set `RUST_LOG=info` (or finer) for Ban/Unban/Sync summaries and routine run detail.
 
 ---
 
 ## 3. CLI
 
 ```
-crban --command <exec|active|history> --config <path.toml>
+crban --command <exec|sync|active|history> --config <path.toml>
 ```
 
 - `--command` is required (no default). Values:
   - `exec` — Ban/Unban oneshot (timer path).
+  - `sync` — Unban expired Active Bans, then ensure Elements for currently banned rows (ADR-0007, ADR-0008). No journal read.
   - `active` — list Active Bans from the Ban Ledger; verify Elements in the Nft Set (ADR-0006).
   - `history` — list Unban History from the Ban Ledger only.
 - `--config` is required.
 - `active` / `history` write a TSV table to **stdout** (header + rows). Logs and drift warnings go to **stderr**.
 - Time cells are Unix seconds by default. If `DATE_FORMAT` is set, it is a `strftime` pattern rendered in **UTC** (invalid pattern → non-zero exit).
-- Read commands take the same per-Instance exclusive non-blocking lock as `exec`, do not bootstrap a missing Ban Ledger, and fail if the Nft Set cannot be listed (`active` only).
+- Read commands take the same per-Instance exclusive non-blocking lock as `exec` / `sync`, do not bootstrap a missing Ban Ledger, and fail if the Nft Set cannot be listed (`active` only).
+- `sync` uses the same lock and Ban Ledger bootstrap as `exec`; fail-fast on nft/ledger errors; stderr `info` reports `unbanned=` and `ensured=`.
 
 ---
 
@@ -243,7 +245,16 @@ For each journal MESSAGE in the Journal Window (oldest→newest or any order; co
      4. Insert `ip` into `banned_this_run`.
      5. On failure: same rules as ADR-0004.
 
-### 10.4 Shutdown
+### 10.4 Sync workflow (`--command sync` — ADR-0008)
+
+Same startup as §10.1 (lock, bootstrap Ban Ledger, resolve Nft Set). Then:
+
+1. **Unban pass** — identical to §10.2.
+2. **Ensure pass** — for each Ban Ledger row with `ban_clock > now`, idempotently add the Element to the Nft Set. Do **not** change Ban Clock or `violations_count`. Already-present Element → success. Elements in the Nft Set with no currently banned row are left alone.
+3. Fail-fast on the first nft/ledger error (no best-effort continue).
+4. `exec` does **not** run the ensure pass (ADR-0007).
+
+### 10.5 Shutdown
 
 Release lock; exit `0` if all steps succeeded.
 
@@ -255,9 +266,10 @@ Release lock; exit `0` if all steps succeeded.
 |------|-------|------------|
 | Ban | nft add → ledger upsert | nft fail → no ledger write; **already-present Element → success**; ledger fail after nft → exit non-zero |
 | Unban | nft delete → ledger `ban_clock = -now` | nft fail → no ledger write; **already-absent Element → success**; ledger fail after nft → exit non-zero |
+| Sync ensure | nft add only | nft fail → exit non-zero; **already-present Element → success**; Ban Ledger unchanged |
 
 - No two-phase commit across nftables and SQLite.
-- File lock prevents interleaved Ban/Unban on the same Instance.
+- File lock prevents interleaved Ban/Unban/Sync on the same Instance.
 
 ---
 
@@ -281,7 +293,7 @@ Before crban can Ban effectively, the operator must provide (outside this binary
 
 1. An `ip` family nftables table and set named in config.
 2. A chain/rule that drops/rejects traffic matching that set.
-3. systemd unit + timer invoking `crban --command exec --config ...` with sufficient privileges (e.g. CAP_NET_ADMIN / root as required for nft and journal).
+3. systemd unit + timer invoking `crban --command exec --config ...` with sufficient privileges (e.g. CAP_NET_ADMIN / root as required for nft and journal). Optional boot Sync oneshot (`crban-sync@.service`) after nftables and before the timer `exec` (ADR-0008).
 4. Writable path for `sqlite_path` and the Instance lock file.
 
 ---
@@ -295,3 +307,6 @@ Before crban can Ban effectively, the operator must provide (outside this binary
 | [0003](./adr/0003-crban-owns-ban-ledger.md) | crban owns Ban Ledger; bundled SQLite; INTEGER is i64 at the boundary; Ban Clock is domain `i64` |
 | [0004](./adr/0004-nft-first-then-ledger.md) | nft first, then ledger; per-Instance lock; idempotent Ban add and Unban delete |
 | [0005](./adr/0005-signed-ban-clock.md) | Ban Clock sign regimes; Unban writes Unban History as `-now` |
+| [0006](./adr/0006-cli-commands-active-ban-status.md) | Mandatory `--command`; `active` / `history` |
+| [0007](./adr/0007-sync-only-element-repair.md) | Element repair is Sync-only; `exec` stays journal Ban/Unban |
+| [0008](./adr/0008-command-sync.md) | `--command sync`; example `crban-sync@.service` |

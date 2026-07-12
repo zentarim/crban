@@ -1,0 +1,17 @@
+[Unit]
+Description=crban Sync oneshot for Instance %i
+# After nftables so the Nft Set exists; before timer exec so Elements are restored first.
+After=nftables.service
+Before=crban@%i.service
+
+[Service]
+Type=oneshot
+# Config path: /etc/crban/%i.toml (e.g. enable crban-sync@sshd → /etc/crban/sshd.toml).
+ExecStart=/usr/local/bin/crban --command sync --config /etc/crban/%i.toml
+# Needs nftables netlink (typically CAP_NET_ADMIN / root). No journal read required.
+StateDirectory=crban
+# Optional Unban/ensure summaries on stderr:
+# Environment=RUST_LOG=info
+
+[Install]
+WantedBy=multi-user.target

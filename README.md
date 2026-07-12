@@ -53,8 +53,9 @@ sudo nft add rule ip filter input ip saddr @crban_sshd drop
 
 - [`examples/sshd.toml`](examples/sshd.toml) — Instance config (SPEC §4 shape)
 - [`examples/sshd.nft`](examples/sshd.nft) — nftables table / set / drop rule for that Instance
-- [`examples/systemd/crban@.service`](examples/systemd/crban@.service) — oneshot template
+- [`examples/systemd/crban@.service`](examples/systemd/crban@.service) — oneshot template (`exec`)
 - [`examples/systemd/crban@.timer`](examples/systemd/crban@.timer) — timer template
+- [`examples/systemd/crban-sync@.service`](examples/systemd/crban-sync@.service) — boot Sync oneshot (restore Elements after reboot)
 
 Install sketch (adjust paths for your packaging):
 
@@ -64,8 +65,10 @@ sudo install -d /etc/crban /var/lib/crban
 sudo install -m644 examples/sshd.toml /etc/crban/sshd.toml
 sudo install -m644 examples/systemd/crban@.service /etc/systemd/system/
 sudo install -m644 examples/systemd/crban@.timer /etc/systemd/system/
+sudo install -m644 examples/systemd/crban-sync@.service /etc/systemd/system/
 sudo systemctl daemon-reload
 sudo systemctl enable --now crban@sshd.timer
+sudo systemctl enable --now crban-sync@sshd.service
 ```
 
 Manual one-shot:
@@ -74,9 +77,13 @@ Manual one-shot:
 sudo crban --command exec --config /etc/crban/sshd.toml
 # Ban/Unban summary on stderr when verbose:
 sudo env RUST_LOG=info crban --command exec --config /etc/crban/sshd.toml
+
+# Sync: Unban expired + re-add Elements for currently banned (e.g. after reboot / flushed set)
+sudo crban --command sync --config /etc/crban/sshd.toml
+sudo env RUST_LOG=info crban --command sync --config /etc/crban/sshd.toml
 ```
 
-Default log filter is `warn` on **stderr** only (`exec` writes no stdout on success). Overlapping runs for the same Instance are serialized with a non-blocking file lock.
+Default log filter is `warn` on **stderr** only (`exec` / `sync` write no stdout on success). Overlapping runs for the same Instance are serialized with a non-blocking file lock.
 
 ### Status commands
 
@@ -152,7 +159,7 @@ sudo env "PATH=$PATH" "HOME=$HOME" \
   cargo test --features integration
 ```
 
-That suite includes nft Element round-trips, journal reads, and `--command active` / `history` status tests.
+That suite includes nft Element round-trips, journal reads, `--command active` / `history` status tests, and `--command sync` Ban Ledger ↔ Nft Set repair.
 
 Normal `cargo test` / `check.sh` never compiles these privileged tests.
 

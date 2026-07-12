@@ -27,14 +27,17 @@ pub use lock::{InstanceLock, LockError, lock_path};
 pub use nft::NftTables;
 pub use status::StatusError;
 pub use workflow::{
-    JournalBackend, JournalError, NftBackend, NftError, WorkflowError, WorkflowStats, run_passes,
+    JournalBackend, JournalError, NftBackend, NftError, SyncStats, WorkflowError, WorkflowStats,
+    run_passes, run_sync_passes,
 };
 
-/// CLI `--command` values (ADR-0006).
+/// CLI `--command` values (ADR-0006, ADR-0008).
 #[derive(Clone, Copy, Debug, Eq, PartialEq, ValueEnum)]
 pub enum Command {
     /// Ban/Unban oneshot pipeline.
     Exec,
+    /// Sync: Unban expired + ensure Elements for currently banned (ADR-0008).
+    Sync,
     /// List Active Bans (`ban_clock > 0`) with Nft Set Element checks.
     Active,
     /// List Unban History (`ban_clock < 0`).
@@ -60,11 +63,15 @@ pub enum RunError {
     Io(#[from] io::Error),
 }
 
-/// Dispatch a mandatory `--command` (ADR-0006).
+/// Dispatch a mandatory `--command` (ADR-0006, ADR-0008).
 pub fn run_command(command: Command, config_path: &Path) -> Result<(), RunError> {
     match command {
         Command::Exec => {
             run_exec(config_path)?;
+            Ok(())
+        }
+        Command::Sync => {
+            run_sync(config_path)?;
             Ok(())
         }
         Command::Active => {
@@ -99,6 +106,25 @@ pub fn run_exec(config_path: &Path) -> Result<WorkflowStats, RunError> {
     info!(
         "instance={} unbanned={} banned={}",
         cfg.instance_name, stats.unbanned, stats.banned
+    );
+    Ok(stats)
+}
+
+/// Sync one Instance: config → lock → Ban Ledger → Unban expired → ensure Elements.
+pub fn run_sync(config_path: &Path) -> Result<SyncStats, RunError> {
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_err(RunError::Clock)?
+        .as_secs();
+
+    let cfg = Config::load(config_path)?;
+    let _lock = InstanceLock::acquire(&cfg.sqlite_path, &cfg.instance_name)?;
+    let ledger = BanLedger::open(&cfg.sqlite_path, &cfg.instance_name)?;
+    let mut nft = NftTables::new();
+    let stats = run_sync_passes(&cfg, &ledger, &mut nft, now)?;
+    info!(
+        "instance={} unbanned={} ensured={}",
+        cfg.instance_name, stats.unbanned, stats.ensured
     );
     Ok(stats)
 }

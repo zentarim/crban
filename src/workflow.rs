@@ -1,4 +1,4 @@
-//! Unban-then-Ban workflow with mockable nft and journal backends (SPEC §10).
+//! Unban-then-Ban / Sync workflows with mockable nft and journal backends (SPEC §10).
 
 use std::collections::{HashMap, HashSet};
 
@@ -55,11 +55,19 @@ pub enum WorkflowError {
     Ledger(#[from] LedgerError),
 }
 
-/// Summary counters for one workflow run.
+/// Summary counters for one `exec` workflow run.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct WorkflowStats {
     pub unbanned: u64,
     pub banned: u64,
+}
+
+/// Summary counters for one Sync run (ADR-0008).
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct SyncStats {
+    pub unbanned: u64,
+    /// Currently banned rows for which `add_element` was attempted (incl. already present).
+    pub ensured: u64,
 }
 
 /// Run Unban pass then Ban pass for one Instance (SPEC §10.2–§10.3).
@@ -80,6 +88,23 @@ pub fn run_passes(
     Ok(WorkflowStats { unbanned, banned })
 }
 
+/// Run Sync: Unban expired Active Bans, then ensure Elements for currently banned rows.
+///
+/// Callers must already hold the Instance lock and have opened the Ban Ledger.
+/// Does not read the journal or mutate Ban Clock / `violations_count` on the ensure pass.
+pub fn run_sync_passes(
+    cfg: &Config,
+    ledger: &BanLedger,
+    nft: &mut impl NftBackend,
+    now: u64,
+) -> Result<SyncStats, WorkflowError> {
+    nft.resolve_set(&cfg.nft_table, &cfg.nft_set)?;
+
+    let unbanned = unban_pass(ledger, nft, now)?;
+    let ensured = ensure_pass(ledger, nft, now)?;
+    Ok(SyncStats { unbanned, ensured })
+}
+
 fn unban_pass(
     ledger: &BanLedger,
     nft: &mut impl NftBackend,
@@ -94,6 +119,21 @@ fn unban_pass(
         unbanned += 1;
     }
     Ok(unbanned)
+}
+
+fn ensure_pass(
+    ledger: &BanLedger,
+    nft: &mut impl NftBackend,
+    now: u64,
+) -> Result<u64, WorkflowError> {
+    let banned = ledger.currently_banned_ipv4s(now)?;
+    let mut ensured = 0u64;
+    for ipv4 in banned {
+        // Idempotent Element add; Ban Ledger unchanged (ADR-0008).
+        nft.add_element(ipv4)?;
+        ensured += 1;
+    }
+    Ok(ensured)
 }
 
 fn ban_pass(
@@ -543,5 +583,273 @@ sqlite_path = "{}"
         let (cfg, _) = fixture(&dir, 1);
         assert!(cfg.sqlite_path.starts_with(dir.path()));
         let _: PathBuf = cfg.sqlite_path.clone();
+    }
+
+    #[test]
+    fn sync_unbans_expired_then_ensures_currently_banned() {
+        let dir = tempfile::tempdir().unwrap();
+        let (cfg, ledger) = fixture(&dir, 2);
+        let expired = ip("198.51.100.1");
+        let still = ip("203.0.113.1");
+        let orphan = ip("192.0.2.99");
+        ledger.upsert_ban(expired, 2, 90).unwrap();
+        ledger.upsert_ban(still, 3, 500).unwrap();
+        let mut nft = MockNft::new();
+        nft.elements.insert(expired);
+        nft.elements.insert(orphan); // nft-only; Sync must leave alone
+
+        let stats = run_sync_passes(&cfg, &ledger, &mut nft, 100).unwrap();
+        assert_eq!(stats.unbanned, 1);
+        assert_eq!(stats.ensured, 1);
+        assert_eq!(ledger.get_row(expired).unwrap().unwrap().ban_clock, -100);
+        let still_row = ledger.get_row(still).unwrap().unwrap();
+        assert_eq!(still_row.ban_clock, 500);
+        assert_eq!(still_row.violations_count, 3);
+        assert!(!nft.elements.contains(&expired));
+        assert!(nft.elements.contains(&still));
+        assert!(nft.elements.contains(&orphan));
+        assert_eq!(nft.ops[0], NftOp::Resolve);
+        assert_eq!(nft.ops[1], NftOp::Delete(expired));
+        assert_eq!(nft.ops[2], NftOp::Add(still));
+    }
+
+    #[test]
+    fn sync_ensure_counts_already_present_elements() {
+        let dir = tempfile::tempdir().unwrap();
+        let (cfg, ledger) = fixture(&dir, 2);
+        let still = ip("203.0.113.2");
+        ledger.upsert_ban(still, 1, 200).unwrap();
+        let mut nft = MockNft::new();
+        nft.elements.insert(still);
+
+        let stats = run_sync_passes(&cfg, &ledger, &mut nft, 100).unwrap();
+        assert_eq!(stats.unbanned, 0);
+        assert_eq!(stats.ensured, 1);
+        assert_eq!(nft.ops, vec![NftOp::Resolve, NftOp::Add(still)]);
+        assert_eq!(ledger.get_row(still).unwrap().unwrap().ban_clock, 200);
+    }
+
+    #[test]
+    fn sync_ensure_nft_failure_is_fail_fast() {
+        let dir = tempfile::tempdir().unwrap();
+        let (cfg, ledger) = fixture(&dir, 2);
+        let a = ip("192.0.2.1");
+        let b = ip("192.0.2.2");
+        ledger.upsert_ban(a, 1, 200).unwrap();
+        ledger.upsert_ban(b, 1, 300).unwrap();
+        let mut nft = MockNft::new();
+        nft.fail_add = Some(a);
+
+        let err = run_sync_passes(&cfg, &ledger, &mut nft, 100).unwrap_err();
+        assert!(matches!(err, WorkflowError::Nft(_)));
+        assert!(!nft.elements.contains(&a));
+        assert!(!nft.elements.contains(&b));
+        assert!(!nft.ops.iter().any(|op| op == &NftOp::Add(b)));
+    }
+
+    #[test]
+    fn sync_missing_set_fails_before_unban_or_ensure() {
+        let dir = tempfile::tempdir().unwrap();
+        let (cfg, ledger) = fixture(&dir, 2);
+        let still = ip("192.0.2.1");
+        ledger.upsert_ban(still, 1, 50).unwrap();
+        let mut nft = MockNft::new();
+        nft.resolve_ok = false;
+
+        let err = run_sync_passes(&cfg, &ledger, &mut nft, 100).unwrap_err();
+        assert!(matches!(err, WorkflowError::Nft(_)));
+        assert_eq!(nft.ops, vec![NftOp::Resolve]);
+        assert_eq!(ledger.get_row(still).unwrap().unwrap().ban_clock, 50);
+    }
+}
+
+/// Privileged integration tests for `--command sync` (ADR-0008).
+///
+/// Requires `cargo test --features integration`, `CAP_NET_ADMIN` (or root), and
+/// a precreated `ip` set (`CRBAN_TEST_NFT_TABLE` / `CRBAN_TEST_NFT_SET`).
+#[cfg(all(test, feature = "integration"))]
+mod integration {
+    use std::env;
+    use std::fs;
+
+    use super::NftBackend;
+    use crate::ledger::BanLedger;
+    use crate::nft::NftTables;
+    use crate::{RunError, run_sync};
+
+    fn test_target() -> Option<(String, String)> {
+        let table = env::var("CRBAN_TEST_NFT_TABLE").ok()?;
+        let set = env::var("CRBAN_TEST_NFT_SET").ok()?;
+        if table.is_empty() || set.is_empty() {
+            return None;
+        }
+        Some((table, set))
+    }
+
+    struct Fixture {
+        _dir: tempfile::TempDir,
+        config_path: std::path::PathBuf,
+        sqlite_path: std::path::PathBuf,
+        instance: &'static str,
+        expired_ip: u32,
+        banned_ip: u32,
+        orphan_ip: u32,
+        table: String,
+        set: String,
+    }
+
+    impl Fixture {
+        fn create(table: String, set: String) -> Self {
+            let dir = tempfile::tempdir().unwrap();
+            let sqlite_path = dir.path().join("crban.db");
+            let config_path = dir.path().join("instance.toml");
+            let instance = "crban_sync_it";
+
+            let toml = format!(
+                r#"
+instance_name = "{instance}"
+nft_table = "{table}"
+nft_set = "{set}"
+journal_unit = "systemd-journald.service"
+journal_window_secs = 60
+max_occurrence_count = 1
+ban_time_secs = 60
+ban_time_factor = 1.0
+regexp = 'from (?<ipv4>\d+\.\d+\.\d+\.\d+)'
+sqlite_path = "{sqlite}"
+"#,
+                instance = instance,
+                table = table,
+                set = set,
+                sqlite = sqlite_path.display()
+            );
+            fs::write(&config_path, toml).unwrap();
+
+            // TEST-NET-1 addresses reserved for documentation / tests.
+            let expired_ip = 0xc000_021f; // 192.0.2.31
+            let banned_ip = 0xc000_0220; // 192.0.2.32
+            let orphan_ip = 0xc000_0221; // 192.0.2.33
+
+            Self {
+                _dir: dir,
+                config_path,
+                sqlite_path,
+                instance,
+                expired_ip,
+                banned_ip,
+                orphan_ip,
+                table,
+                set,
+            }
+        }
+
+        fn cleanup_elements(&self) {
+            let mut nft = NftTables::new();
+            nft.resolve_set(&self.table, &self.set)
+                .expect("resolve precreated set (need CAP_NET_ADMIN and existing set)");
+            let _ = nft.delete_element(self.expired_ip);
+            let _ = nft.delete_element(self.banned_ip);
+            let _ = nft.delete_element(self.orphan_ip);
+        }
+    }
+
+    #[test]
+    fn sync_unbans_and_ensures_when_configured() {
+        let Some((table, set)) = test_target() else {
+            eprintln!(
+                "skipping sync_unbans_and_ensures_when_configured: set CRBAN_TEST_NFT_TABLE and CRBAN_TEST_NFT_SET"
+            );
+            return;
+        };
+
+        let fx = Fixture::create(table, set);
+        fx.cleanup_elements();
+
+        let ledger = BanLedger::open(&fx.sqlite_path, fx.instance).unwrap();
+        // Expired Active Ban (past expiry); currently banned far in the future.
+        ledger.upsert_ban(fx.expired_ip, 2, 1_000_000_000).unwrap();
+        ledger.upsert_ban(fx.banned_ip, 4, 1_800_000_000).unwrap();
+        drop(ledger);
+
+        let mut nft = NftTables::new();
+        nft.resolve_set(&fx.table, &fx.set).expect("resolve set");
+        nft.add_element(fx.expired_ip)
+            .expect("seed expired Element");
+        nft.add_element(fx.orphan_ip).expect("seed orphan Element");
+        // currently banned Element deliberately absent (drift / flushed set).
+        drop(nft);
+
+        let stats = run_sync(&fx.config_path).expect("sync");
+        assert_eq!(stats.unbanned, 1, "{stats:?}");
+        assert_eq!(stats.ensured, 1, "{stats:?}");
+
+        let ledger = BanLedger::open(&fx.sqlite_path, fx.instance).unwrap();
+        let expired_row = ledger.get_row(fx.expired_ip).unwrap().unwrap();
+        assert!(
+            expired_row.ban_clock < 0,
+            "expected Unban History, got {}",
+            expired_row.ban_clock
+        );
+        assert_eq!(expired_row.violations_count, 2);
+
+        let banned_row = ledger.get_row(fx.banned_ip).unwrap().unwrap();
+        assert_eq!(banned_row.ban_clock, 1_800_000_000);
+        assert_eq!(banned_row.violations_count, 4);
+
+        let mut nft = NftTables::new();
+        nft.resolve_set(&fx.table, &fx.set).expect("resolve set");
+        let elems = nft.list_elements().expect("list elements");
+        assert!(
+            !elems.contains(&fx.expired_ip),
+            "expired must be removed: {elems:?}"
+        );
+        assert!(
+            elems.contains(&fx.banned_ip),
+            "currently banned must be ensured: {elems:?}"
+        );
+        assert!(
+            elems.contains(&fx.orphan_ip),
+            "orphan Element must remain: {elems:?}"
+        );
+
+        // Idempotent second Sync: no further Unbans; ensure still attempted once.
+        let stats2 = run_sync(&fx.config_path).expect("sync again");
+        assert_eq!(stats2.unbanned, 0, "{stats2:?}");
+        assert_eq!(stats2.ensured, 1, "{stats2:?}");
+
+        fx.cleanup_elements();
+    }
+
+    #[test]
+    fn sync_fails_when_set_missing() {
+        let dir = tempfile::tempdir().unwrap();
+        let sqlite_path = dir.path().join("crban.db");
+        let config_path = dir.path().join("instance.toml");
+        let instance = "crban_sync_missing_set";
+
+        let ledger = BanLedger::open(&sqlite_path, instance).unwrap();
+        ledger.upsert_ban(0xc000_0222, 1, 1_800_000_000).unwrap(); // 192.0.2.34
+        drop(ledger);
+
+        let toml = format!(
+            r#"
+instance_name = "{instance}"
+nft_table = "crban_missing_table_zzz"
+nft_set = "crban_missing_set_zzz"
+journal_unit = "systemd-journald.service"
+journal_window_secs = 60
+max_occurrence_count = 1
+ban_time_secs = 60
+ban_time_factor = 1.0
+regexp = 'from (?<ipv4>\d+\.\d+\.\d+\.\d+)'
+sqlite_path = "{sqlite}"
+"#,
+            instance = instance,
+            sqlite = sqlite_path.display()
+        );
+        fs::write(&config_path, toml).unwrap();
+
+        let err = run_sync(&config_path).unwrap_err();
+        assert!(matches!(err, RunError::Workflow(_)), "{err}");
     }
 }

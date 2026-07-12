@@ -59,3 +59,7 @@ _Avoid_: delay extension (as the public name), jail time
 **Active Ban**:
 A Ban Ledger row whose Ban Clock is strictly positive (`ban_clock > 0`): either currently banned (`ban_clock > now`) or expired and awaiting Unban (`0 < ban_clock ≤ now`). Distinct from currently banned; Unban History (`ban_clock < 0`) is not an Active Ban.
 _Avoid_: currently banned (when meaning any positive Ban Clock), banned (as the name for this broader set)
+
+**Sync**:
+The act of Unbanning expired Active Bans, then ensuring each currently banned IPv4 Address (`ban_clock > now`) has an Element in the Nft Set, without changing Ban Clock or `violations_count` for those still-banned addresses. Not a Ban: no Violation increment and no Ban Duration rewrite. Element adds are idempotent (already present is success). Elements present in the Nft Set with no currently banned Ban Ledger row are left alone. Sync-only: the timer `exec` run does not repair missing Elements for currently banned addresses. Same per-Instance exclusive lock as other Instance runs.
+_Avoid_: reconcile (as the public command name), repair, restore bans (when meaning this command)
