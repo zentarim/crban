@@ -19,6 +19,9 @@ pub trait NftBackend {
 
     /// Delete an IPv4 Element (idempotent: already absent → Ok).
     fn delete_element(&mut self, ipv4: u32) -> Result<(), NftError>;
+
+    /// List IPv4 Elements currently in the resolved Nft Set.
+    fn list_elements(&mut self) -> Result<HashSet<u32>, NftError>;
 }
 
 /// Journal backend: MESSAGE strings in the Journal Window for one unit.
@@ -216,6 +219,10 @@ mod tests {
             }
             self.elements.remove(&ipv4);
             Ok(())
+        }
+
+        fn list_elements(&mut self) -> Result<HashSet<u32>, NftError> {
+            Ok(self.elements.clone())
         }
     }
 

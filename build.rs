@@ -33,6 +33,7 @@ fn generate_nft_bindings() {
         .allowlist_function("nftnl_batch_end")
         .allowlist_var("NETLINK_NETFILTER")
         .allowlist_var("MNL_SOCKET_AUTOPID")
+        .allowlist_var("MNL_CB_.*")
         .allowlist_var("NLM_F_.*")
         .allowlist_var("NFPROTO_.*")
         .allowlist_var("NFT_MSG_.*")

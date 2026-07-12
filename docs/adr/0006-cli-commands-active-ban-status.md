@@ -1,0 +1,5 @@
+# Mandatory `--command`; Active Ban status is Ban Ledger–authoritative
+
+CLI requires `--command` with one of `exec` (Ban/Unban oneshot), `active` (list Active Bans), or `history` (list Unban History). No default command — operators pass `--command exec` in the systemd unit. Rejected alternative: omit flag ⇒ `exec` (keeps old units working but hides the mode surface).
+
+`active` lists Ban Ledger Active Bans only (`ban_clock > 0`). The Nft Set is verification-only: each listed row missing an Element produces a stderr warning; exit stays `0` if the read otherwise succeeded. Elements present in the Nft Set with no Active Ban row are ignored on purpose (not listed, not warned). Rejected alternative: union/reconcile views (extra columns and noise for nft-only addresses crban does not own). `history` reads Unban History from the Ban Ledger only and never opens nftables. Read commands take the same per-Instance exclusive non-blocking lock as `exec`, do not bootstrap a missing Ban Ledger, and write TSV to stdout (logs/warnings on stderr).

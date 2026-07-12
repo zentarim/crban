@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 
 use log::warn;
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
 use thiserror::Error;
 
 use crate::ipv4::format_ipv4;
@@ -28,6 +28,13 @@ pub enum LedgerError {
     },
     #[error("{0}")]
     InvalidInteger(String),
+    #[error("Ban Ledger database missing ({sqlite_path})")]
+    MissingDatabase { sqlite_path: PathBuf },
+    #[error("Ban Ledger table missing: instance={instance_name} sqlite_path={sqlite_path}")]
+    MissingTable {
+        instance_name: String,
+        sqlite_path: PathBuf,
+    },
 }
 
 /// Open Ban Ledger for one Instance; creates DB/table/indexes if missing.
@@ -50,6 +57,32 @@ impl BanLedger {
             sqlite_path: sqlite_path.to_owned(),
         };
         ledger.bootstrap()?;
+        Ok(ledger)
+    }
+
+    /// Open an existing Ban Ledger for read commands; does not create DB or table.
+    pub fn open_existing(sqlite_path: &Path, instance_name: &str) -> Result<Self, LedgerError> {
+        if !sqlite_path.exists() {
+            return Err(LedgerError::MissingDatabase {
+                sqlite_path: sqlite_path.to_owned(),
+            });
+        }
+        let conn = Connection::open_with_flags(sqlite_path, OpenFlags::SQLITE_OPEN_READ_ONLY)
+            .map_err(|source| LedgerError::Sqlite {
+                sqlite_path: sqlite_path.to_owned(),
+                source,
+            })?;
+        let ledger = Self {
+            conn,
+            instance_name: instance_name.to_owned(),
+            sqlite_path: sqlite_path.to_owned(),
+        };
+        if !ledger.table_exists()? {
+            return Err(LedgerError::MissingTable {
+                instance_name: instance_name.to_owned(),
+                sqlite_path: sqlite_path.to_owned(),
+            });
+        }
         Ok(ledger)
     }
 
@@ -79,6 +112,19 @@ impl BanLedger {
         self.conn
             .execute_batch(&sql)
             .map_err(|source| self.sqlite_err(source))
+    }
+
+    fn table_exists(&self) -> Result<bool, LedgerError> {
+        let found: Option<i64> = self
+            .conn
+            .query_row(
+                "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?1",
+                params![self.instance_name.as_str()],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(|source| self.sqlite_err(source))?;
+        Ok(found.is_some())
     }
 
     fn quoted_table(&self) -> String {
@@ -193,6 +239,56 @@ impl BanLedger {
             .execute(&sql, params![ban_clock, i64::from(ipv4)])
             .map_err(|source| self.sqlite_err(source))?;
         Ok(())
+    }
+
+    /// Active Bans: `ban_clock > 0`, ordered by Ban Clock ascending then IPv4 ascending.
+    pub fn list_active_bans(&self) -> Result<Vec<LedgerRow>, LedgerError> {
+        let table = self.quoted_table();
+        let sql = format!(
+            "SELECT ipv4, violations_count, ban_clock FROM {table} \
+             WHERE ban_clock > 0 ORDER BY ban_clock ASC, ipv4 ASC"
+        );
+        self.query_rows(&sql)
+    }
+
+    /// Unban History: `ban_clock < 0`, most recent Unban first (Ban Clock ascending).
+    pub fn list_unban_history(&self) -> Result<Vec<LedgerRow>, LedgerError> {
+        let table = self.quoted_table();
+        let sql = format!(
+            "SELECT ipv4, violations_count, ban_clock FROM {table} \
+             WHERE ban_clock < 0 ORDER BY ban_clock ASC, ipv4 ASC"
+        );
+        self.query_rows(&sql)
+    }
+
+    fn query_rows(&self, sql: &str) -> Result<Vec<LedgerRow>, LedgerError> {
+        let mut stmt = self
+            .conn
+            .prepare(sql)
+            .map_err(|source| self.sqlite_err(source))?;
+        let rows = stmt
+            .query_map([], |r| {
+                Ok((
+                    r.get::<_, i64>(0)?,
+                    r.get::<_, i64>(1)?,
+                    r.get::<_, i64>(2)?,
+                ))
+            })
+            .map_err(|source| self.sqlite_err(source))?;
+
+        let mut out = Vec::new();
+        for row in rows {
+            let (raw_ipv4, raw_violations, ban_clock) =
+                row.map_err(|source| self.sqlite_err(source))?;
+            let ipv4 = self.decode_ipv4(raw_ipv4)?;
+            let violations_count = self.decode_u64(raw_violations, "violations_count", ipv4)?;
+            out.push(LedgerRow {
+                ipv4,
+                violations_count,
+                ban_clock,
+            });
+        }
+        Ok(out)
     }
 
     fn decode_ipv4(&self, raw: i64) -> Result<u32, LedgerError> {
@@ -478,6 +574,58 @@ mod tests {
         let msg = err.to_string();
         assert!(msg.contains("column=ipv4"), "{msg}");
         assert!(msg.contains(&format!("raw_i64={too_big}")), "{msg}");
+    }
+
+    #[test]
+    fn open_existing_missing_db() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("nope.db");
+        match BanLedger::open_existing(&path, "sshd") {
+            Err(LedgerError::MissingDatabase { .. }) => {}
+            Err(err) => panic!("expected MissingDatabase, got {err}"),
+            Ok(_) => panic!("expected MissingDatabase, got Ok"),
+        }
+    }
+
+    #[test]
+    fn open_existing_missing_table() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("crban.db");
+        Connection::open(&path).unwrap();
+        match BanLedger::open_existing(&path, "sshd") {
+            Err(LedgerError::MissingTable { .. }) => {}
+            Err(err) => panic!("expected MissingTable, got {err}"),
+            Ok(_) => panic!("expected MissingTable, got Ok"),
+        }
+    }
+
+    #[test]
+    fn list_active_and_history_order() {
+        let (_dir, ledger) = open_temp("sshd");
+        ledger.upsert_ban(30, 1, 300).unwrap();
+        ledger.upsert_ban(10, 2, 100).unwrap();
+        ledger.upsert_ban(20, 3, 200).unwrap();
+        ledger.record_unban(30, 50).unwrap(); // history -50
+        ledger.upsert_ban(40, 4, 400).unwrap();
+        ledger.record_unban(40, 90).unwrap(); // history -90 (more recent)
+
+        let active = ledger.list_active_bans().unwrap();
+        assert_eq!(
+            active
+                .iter()
+                .map(|r| (r.ipv4, r.ban_clock, r.violations_count))
+                .collect::<Vec<_>>(),
+            vec![(10, 100, 2), (20, 200, 3)]
+        );
+
+        let history = ledger.list_unban_history().unwrap();
+        assert_eq!(
+            history
+                .iter()
+                .map(|r| (r.ipv4, r.ban_clock))
+                .collect::<Vec<_>>(),
+            vec![(40, -90), (30, -50)]
+        );
     }
 
     // --- test log capture (process-global; serialized) ---

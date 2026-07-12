@@ -1,4 +1,4 @@
-//! crban library: config, duration, ipv4, lock, Ban Ledger, workflow, nft, journal.
+//! crban library: config, duration, ipv4, lock, Ban Ledger, workflow, nft, journal, status.
 
 pub mod config;
 pub mod duration;
@@ -7,11 +7,14 @@ pub mod journal;
 pub mod ledger;
 pub mod lock;
 pub mod nft;
+pub mod status;
 pub mod workflow;
 
+use std::io::{self, Write};
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use clap::ValueEnum;
 use log::info;
 use thiserror::Error;
 
@@ -22,9 +25,21 @@ pub use journal::SystemJournal;
 pub use ledger::{BanLedger, LedgerError, LedgerRow};
 pub use lock::{InstanceLock, LockError, lock_path};
 pub use nft::NftTables;
+pub use status::StatusError;
 pub use workflow::{
     JournalBackend, JournalError, NftBackend, NftError, WorkflowError, WorkflowStats, run_passes,
 };
+
+/// CLI `--command` values (ADR-0006).
+#[derive(Clone, Copy, Debug, Eq, PartialEq, ValueEnum)]
+pub enum Command {
+    /// Ban/Unban oneshot pipeline.
+    Exec,
+    /// List Active Bans (`ban_clock > 0`) with Nft Set Element checks.
+    Active,
+    /// List Unban History (`ban_clock < 0`).
+    History,
+}
 
 /// Top-level run error.
 #[derive(Debug, Error)]
@@ -37,12 +52,39 @@ pub enum RunError {
     Ledger(#[from] LedgerError),
     #[error(transparent)]
     Workflow(#[from] WorkflowError),
+    #[error(transparent)]
+    Status(#[from] StatusError),
     #[error("system clock before Unix epoch: {0}")]
     Clock(std::time::SystemTimeError),
+    #[error("write stdout: {0}")]
+    Io(#[from] io::Error),
+}
+
+/// Dispatch a mandatory `--command` (ADR-0006).
+pub fn run_command(command: Command, config_path: &Path) -> Result<(), RunError> {
+    match command {
+        Command::Exec => {
+            run_exec(config_path)?;
+            Ok(())
+        }
+        Command::Active => {
+            let mut nft = NftTables::new();
+            let mut out = io::stdout().lock();
+            status::run_active(config_path, &mut nft, &mut out)?;
+            out.flush()?;
+            Ok(())
+        }
+        Command::History => {
+            let mut out = io::stdout().lock();
+            status::run_history(config_path, &mut out)?;
+            out.flush()?;
+            Ok(())
+        }
+    }
 }
 
 /// Run one Instance: config → lock → Ban Ledger → Nft Set → Unban → journal → Ban.
-pub fn run(config_path: &Path) -> Result<WorkflowStats, RunError> {
+pub fn run_exec(config_path: &Path) -> Result<WorkflowStats, RunError> {
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_err(RunError::Clock)?
@@ -59,4 +101,9 @@ pub fn run(config_path: &Path) -> Result<WorkflowStats, RunError> {
         cfg.instance_name, stats.unbanned, stats.banned
     );
     Ok(stats)
+}
+
+/// Alias kept for callers that still say `run` meaning `exec`.
+pub fn run(config_path: &Path) -> Result<WorkflowStats, RunError> {
+    run_exec(config_path)
 }

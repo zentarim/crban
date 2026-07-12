@@ -6,7 +6,7 @@ use std::process::ExitCode;
 use clap::Parser;
 use log::error;
 
-use crban::run;
+use crban::{Command, run_command};
 
 #[derive(Debug, Parser)]
 #[command(
@@ -14,6 +14,10 @@ use crban::run;
     about = "Ban runner for nftables sets from journal matches"
 )]
 struct Cli {
+    /// Command to run (`exec`, `active`, or `history`)
+    #[arg(long, value_enum)]
+    command: Command,
+
     /// Path to the Instance TOML config file
     #[arg(long, value_name = "PATH")]
     config: PathBuf,
@@ -25,8 +29,8 @@ fn main() -> ExitCode {
         .init();
 
     let cli = Cli::parse();
-    match run(&cli.config) {
-        Ok(_stats) => ExitCode::SUCCESS,
+    match run_command(cli.command, &cli.config) {
+        Ok(()) => ExitCode::SUCCESS,
         Err(err) => {
             error!("{err}");
             ExitCode::FAILURE

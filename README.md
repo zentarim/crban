@@ -25,7 +25,7 @@ crban does **not** create nftables tables, sets, chains, or rules. Before it can
 
 1. An `ip` family nftables table and set named in the Instance config.
 2. A chain/rule that drops or rejects traffic matching that set.
-3. A systemd oneshot + timer (or equivalent) that runs `crban --config …` with enough privilege for nftables and journal (often `CAP_NET_ADMIN` / root, and journal read access).
+3. A systemd oneshot + timer (or equivalent) that runs `crban --command exec --config …` with enough privilege for nftables and journal (often `CAP_NET_ADMIN` / root, and journal read access).
 4. A writable directory for `sqlite_path` and the per-Instance lock file `{dir(sqlite_path)}/crban-<instance_name>.lock`.
 
 ### Example nftables objects
@@ -71,12 +71,26 @@ sudo systemctl enable --now crban@sshd.timer
 Manual one-shot:
 
 ```bash
-sudo crban --config /etc/crban/sshd.toml
+sudo crban --command exec --config /etc/crban/sshd.toml
 # Ban/Unban summary on stderr when verbose:
-sudo env RUST_LOG=info crban --config /etc/crban/sshd.toml
+sudo env RUST_LOG=info crban --command exec --config /etc/crban/sshd.toml
 ```
 
-Default log filter is `warn` on **stderr** only (no stdout on success). Overlapping runs for the same Instance are serialized with a non-blocking file lock.
+Default log filter is `warn` on **stderr** only (`exec` writes no stdout on success). Overlapping runs for the same Instance are serialized with a non-blocking file lock.
+
+### Status commands
+
+```bash
+# Active Bans (Ban Ledger `ban_clock > 0`); warns on stderr if an Element is missing
+sudo crban --command active --config /etc/crban/sshd.toml
+
+# Unban History (Ban Ledger `ban_clock < 0`); Ban Ledger only
+sudo crban --command history --config /etc/crban/sshd.toml
+
+# Optional: format time columns with strftime in UTC
+sudo env DATE_FORMAT='%Y-%m-%dT%H:%M:%SZ' \
+  crban --command active --config /etc/crban/sshd.toml
+```
 
 ### Monitoring nftables / Ban state
 
@@ -137,6 +151,8 @@ sudo env "PATH=$PATH" "HOME=$HOME" \
   CRBAN_TEST_JOURNAL_UNIT=systemd-journald.service \
   cargo test --features integration
 ```
+
+That suite includes nft Element round-trips, journal reads, and `--command active` / `history` status tests.
 
 Normal `cargo test` / `check.sh` never compiles these privileged tests.
 

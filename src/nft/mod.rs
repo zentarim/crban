@@ -2,6 +2,7 @@
 
 mod ffi;
 
+use std::collections::HashSet;
 use std::ffi::{CString, c_void};
 use std::io;
 use std::ptr;
@@ -16,6 +17,9 @@ const SOCKET_BUF_SIZE: usize = 8192;
 
 /// Hardcoded nftables family: `ip` / IPv4 (SPEC §4).
 const FAMILY: u16 = ffi::NFPROTO_IPV4 as u16;
+
+/// libmnl callback continue status (`MNL_CB_OK`).
+const MNL_CB_OK: i32 = 1;
 
 /// Live nftables backend: resolve set, add/delete IPv4 Elements.
 #[derive(Debug, Default)]
@@ -105,6 +109,13 @@ impl NftBackend for NftTables {
             Some(ENOENT),
         )
     }
+
+    fn list_elements(&mut self) -> Result<HashSet<u32>, NftError> {
+        let (table, set) = self.require_target()?;
+        let table = table.clone();
+        let set = set.clone();
+        list_elements_dump(&table, &set)
+    }
 }
 
 /// Host-order IPv4 `u32` → 4-byte network-order Element key.
@@ -133,6 +144,123 @@ pub fn map_mnl_status(
         "{op}: {}",
         io::Error::from_raw_os_error(errno)
     )))
+}
+
+struct DumpCtx {
+    ips: HashSet<u32>,
+    err: Option<String>,
+}
+
+fn list_elements_dump(table: &CString, set: &CString) -> Result<HashSet<u32>, NftError> {
+    with_nl_socket(|nl, portid| {
+        let mut buf = vec![0u8; SOCKET_BUF_SIZE];
+        let seq = next_seq();
+        let mut ctx = DumpCtx {
+            ips: HashSet::new(),
+            err: None,
+        };
+
+        // SAFETY: set is built into `buf` then freed; dump callback only reads nlh.
+        unsafe {
+            let s = alloc_set(table, set)?;
+            let nlh = ffi::nftnl_nlmsg_build_hdr(
+                buf.as_mut_ptr().cast(),
+                ffi::NFT_MSG_GETSETELEM as u16,
+                FAMILY,
+                (ffi::NLM_F_DUMP | ffi::NLM_F_ACK) as u16,
+                seq,
+            );
+            if nlh.is_null() {
+                ffi::nftnl_set_free(s);
+                return Err(NftError("nftnl_nlmsg_build_hdr failed".into()));
+            }
+            ffi::nftnl_set_elems_nlmsg_build_payload(nlh, s);
+            ffi::nftnl_set_free(s);
+
+            let len = (*nlh).nlmsg_len as usize;
+            if ffi::mnl_socket_sendto(nl, nlh.cast(), len) < 0 {
+                return Err(NftError(format!(
+                    "list elements: sendto: {}",
+                    io::Error::last_os_error()
+                )));
+            }
+
+            let mut ret = ffi::mnl_socket_recvfrom(nl, buf.as_mut_ptr().cast(), buf.len());
+            while ret > 0 {
+                let status = ffi::mnl_cb_run(
+                    buf.as_ptr().cast(),
+                    ret as usize,
+                    seq,
+                    portid,
+                    Some(dump_set_cb),
+                    (&raw mut ctx).cast(),
+                );
+                if status < 0 {
+                    let os_errno = io::Error::last_os_error().raw_os_error().unwrap_or(1);
+                    map_mnl_status("list elements", status, os_errno, None)?;
+                    break;
+                }
+                if status == 0 {
+                    break;
+                }
+                ret = ffi::mnl_socket_recvfrom(nl, buf.as_mut_ptr().cast(), buf.len());
+            }
+            if ret < 0 {
+                return Err(NftError(format!(
+                    "list elements: recvfrom: {}",
+                    io::Error::last_os_error()
+                )));
+            }
+        }
+
+        if let Some(err) = ctx.err {
+            return Err(NftError(err));
+        }
+        Ok(ctx.ips)
+    })
+}
+
+unsafe extern "C" fn dump_set_cb(nlh: *const ffi::nlmsghdr, data: *mut c_void) -> i32 {
+    // SAFETY: `data` is `&mut DumpCtx` for the duration of mnl_cb_run.
+    let ctx = unsafe { &mut *data.cast::<DumpCtx>() };
+    unsafe {
+        let s = ffi::nftnl_set_alloc();
+        if s.is_null() {
+            ctx.err = Some("nftnl_set_alloc failed during dump".into());
+            return -1;
+        }
+        if ffi::nftnl_set_elems_nlmsg_parse(nlh, s) < 0 {
+            ffi::nftnl_set_free(s);
+            // Non-element messages (e.g. DONE) — ignore.
+            return MNL_CB_OK;
+        }
+        let rc = ffi::nftnl_set_elem_foreach(s, Some(collect_elem_cb), (&raw mut ctx.ips).cast());
+        ffi::nftnl_set_free(s);
+        if rc < 0 {
+            ctx.err = Some("nftnl_set_elem_foreach failed".into());
+            return -1;
+        }
+    }
+    MNL_CB_OK
+}
+
+unsafe extern "C" fn collect_elem_cb(
+    e: *mut ffi::nftnl_set_elem,
+    data: *mut c_void,
+) -> libc::c_int {
+    // SAFETY: `data` is `&mut HashSet<u32>`; `e` is a live set element from foreach.
+    let ips = unsafe { &mut *data.cast::<HashSet<u32>>() };
+    unsafe {
+        let mut len = 0u32;
+        let key = ffi::nftnl_set_elem_get(e, ffi::NFTNL_SET_ELEM_KEY as u16, &mut len);
+        if key.is_null() || len != 4 {
+            return 0;
+        }
+        let bytes = std::slice::from_raw_parts(key.cast::<u8>(), 4);
+        let ip = u32::from_be_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]);
+        ips.insert(ip);
+    }
+    0
 }
 
 fn elem_op(
@@ -387,6 +515,13 @@ mod tests {
         let err = nft.delete_element(0x7f00_0001).unwrap_err();
         assert!(err.0.contains("not resolved"));
     }
+
+    #[test]
+    fn list_without_resolve_fails() {
+        let mut nft = NftTables::new();
+        let err = nft.list_elements().unwrap_err();
+        assert!(err.0.contains("not resolved"));
+    }
 }
 
 /// Privileged integration tests: require `cargo test --features integration`,
@@ -441,7 +576,14 @@ mod integration {
 
         nft.add_element(ip).expect("add element");
         nft.add_element(ip).expect("idempotent add");
+
+        let listed = nft.list_elements().expect("list elements");
+        assert!(listed.contains(&ip), "listed={listed:?}");
+
         nft.delete_element(ip).expect("delete element");
         nft.delete_element(ip).expect("idempotent delete");
+
+        let listed = nft.list_elements().expect("list after delete");
+        assert!(!listed.contains(&ip), "listed={listed:?}");
     }
 }

@@ -55,3 +55,7 @@ _Avoid_: offense, strike, hit (when meaning the persisted counter)
 **Ban Duration**:
 Time an IPv4 Address stays banned after a Ban: `ban_time_secs * ban_time_factor^violations_count`, optionally capped by `ban_time_max_secs`. `ban_time_secs` is at least 1. On Ban, Ban Clock = `now + duration` (positive). Currently banned iff `ban_clock > now`.
 _Avoid_: delay extension (as the public name), jail time
+
+**Active Ban**:
+A Ban Ledger row whose Ban Clock is strictly positive (`ban_clock > 0`): either currently banned (`ban_clock > now`) or expired and awaiting Unban (`0 < ban_clock ≤ now`). Distinct from currently banned; Unban History (`ban_clock < 0`) is not an Active Ban.
+_Avoid_: currently banned (when meaning any positive Ban Clock), banned (as the name for this broader set)

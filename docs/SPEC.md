@@ -32,7 +32,7 @@ crban is a simple Rust one-shot binary (a highly simplified fail2ban analogue) d
 ## 2. Runtime model
 
 1. systemd timer triggers a oneshot service.
-2. Service runs: `crban --config /path/to/instance.toml`.
+2. Service runs: `crban --command exec --config /path/to/instance.toml`.
 3. Process exits when the run completes (success or failure).
 4. Overlapping runs for the same Instance are serialized with a file lock (ADR-0004).
 
@@ -45,7 +45,7 @@ crban is a simple Rust one-shot binary (a highly simplified fail2ban analogue) d
 
 ### Logging
 
-All log output (errors, warnings, informational, debug) **must** go to **stderr**. Do not write logs to stdout. stdout is reserved for future machine-readable output if needed; v1 produces no stdout on success.
+All log output (errors, warnings, informational, debug) **must** go to **stderr**. Do not write logs to stdout. stdout is reserved for machine-readable command output (`active` / `history` TSV). `exec` produces no stdout on success.
 
 Default log filter when `RUST_LOG` is unset: **`warn`** (via `env_logger`). Operators set `RUST_LOG=info` (or finer) for Ban/Unban summaries and routine run detail.
 
@@ -54,11 +54,17 @@ Default log filter when `RUST_LOG` is unset: **`warn`** (via `env_logger`). Oper
 ## 3. CLI
 
 ```
-crban --config <path.toml>
+crban --command <exec|active|history> --config <path.toml>
 ```
 
+- `--command` is required (no default). Values:
+  - `exec` — Ban/Unban oneshot (timer path).
+  - `active` — list Active Bans from the Ban Ledger; verify Elements in the Nft Set (ADR-0006).
+  - `history` — list Unban History from the Ban Ledger only.
 - `--config` is required.
-- No subcommands in v1.
+- `active` / `history` write a TSV table to **stdout** (header + rows). Logs and drift warnings go to **stderr**.
+- Time cells are Unix seconds by default. If `DATE_FORMAT` is set, it is a `strftime` pattern rendered in **UTC** (invalid pattern → non-zero exit).
+- Read commands take the same per-Instance exclusive non-blocking lock as `exec`, do not bootstrap a missing Ban Ledger, and fail if the Nft Set cannot be listed (`active` only).
 
 ---
 
@@ -275,7 +281,7 @@ Before crban can Ban effectively, the operator must provide (outside this binary
 
 1. An `ip` family nftables table and set named in config.
 2. A chain/rule that drops/rejects traffic matching that set.
-3. systemd unit + timer invoking `crban --config ...` with sufficient privileges (e.g. CAP_NET_ADMIN / root as required for nft and journal).
+3. systemd unit + timer invoking `crban --command exec --config ...` with sufficient privileges (e.g. CAP_NET_ADMIN / root as required for nft and journal).
 4. Writable path for `sqlite_path` and the Instance lock file.
 
 ---
