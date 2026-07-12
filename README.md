@@ -4,6 +4,32 @@ A systemd-timer-driven ban runner that reads journal lines, counts IPv4 matches,
 
 Use repo-root `tmp/` for local scratch (plans, drafts, etc.); it is gitignored.
 
+## Why crban
+
+[fail2ban](https://github.com/fail2ban/fail2ban) is industry-grade software: it supports a plethora of OSes and log backends (iptables, nftables, and more), is written in a platform-independent interpreted language (Python), and is designed with high loads in mind.
+
+That same design is multithreaded by nature and keeps a Python interpreter resident in memory for as long as the service runs — which can also make it hang at stop, since threads have to unwind cleanly. For something as simple as watching an SSH log on a single-core, few-hundred-MB VPS, that adds up to a persistent process idling at tens of MB of RAM and steadily accumulating CPU time, even when nothing is actually happening.
+
+crban trades fail2ban's breadth (multiple firewall backends, arbitrary log sources) for a narrower job done cheaply: it only speaks nftables and only reads the systemd journal, and it is invoked by a systemd timer, does one pass, and exits — no daemon, no interpreter, nothing resident between runs. On the same kind of tiny VPS, that's the difference between a service that's always there and one that's a rounding error:
+
+```
+# fail2ban: always-on Python daemon
+● fail2ban.service - Fail2Ban Service
+     Active: active (running) since Sun 2026-07-12 07:18:42 UTC; 4h 34min ago
+   Main PID: 96527 (fail2ban-server)
+      Tasks: 199 (limit: 805)
+     Memory: 37.6M (peak: 46.3M swap: 2.8M swap peak: 3.1M)
+        CPU: 5min 16.430s
+
+# crban: one timer-triggered run per minute
+○ crban@ssh.service - crban oneshot for Instance ssh
+     Active: inactive (dead) since Sun 2026-07-12 12:31:19 UTC; 44s ago
+    Process: 4721 ExecStart=/usr/bin/crban --command exec --config /etc/crban/ssh.toml (code=exited, status=0/SUCCESS)
+   Main PID: 4721 (code=exited, status=0/SUCCESS)
+   Mem peak: 1.9M
+        CPU: 30ms
+```
+
 ## Build dependencies
 
 - Rust toolchain `1.97.0` (see `rust-toolchain.toml`)
