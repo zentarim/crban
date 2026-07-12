@@ -23,7 +23,8 @@ jobs:
             libnftnl-dev \
             libsystemd-dev \
             nftables \
-            pkg-config
+            pkg-config \
+            valgrind
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@1.97.0
@@ -37,6 +38,9 @@ jobs:
 
       - name: Lint
         run: make lint
+
+      - name: Unit tests (valgrind)
+        run: make unit-test
 
       - name: Test (unit + integration)
         run: make test

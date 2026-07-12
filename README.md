@@ -36,6 +36,8 @@ crban trades fail2ban's breadth (multiple firewall backends, arbitrary log sourc
 - `libnftnl-dev`, `libmnl-dev` (nftables FFI; pkg-config + bindgen)
 - `libsystemd-dev` (journal FFI; pkg-config + bindgen)
 - clang / libclang (bindgen)
+- `valgrind` (system package) for `make unit-test` / `make all`
+- `cargo-valgrind` `2.4.1` — `make unit-test` installs it with `--locked` if missing
 
 SQLite is linked via `rusqlite` with the `bundled` feature — no system `libsqlite3-dev`.
 
@@ -44,6 +46,13 @@ cargo build --release
 ```
 
 The binary is `target/release/crban`.
+
+### Unit tests (Valgrind)
+
+`make unit-test` runs debug unit tests under Valgrind via `cargo valgrind test`
+(no `--features integration`). Project suppressions live in [`valgrind.supp`](valgrind.supp)
+and are passed through `VALGRINDFLAGS`. `make all` runs this gate before the
+privileged integration suite.
 
 ## Operator setup
 

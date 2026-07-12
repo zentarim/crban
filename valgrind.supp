@@ -1,0 +1,4 @@
+# Project Valgrind suppressions for `make unit-test` / `cargo valgrind test`.
+# Policy: every entry needs a short comment (why / which library). Prefer fixing
+# crban-owned issues; keep third-party noise here and clean up when possible.
+# cargo-valgrind already applies its own Rust standard-library suppressions.
