@@ -21,14 +21,15 @@ extended-description = """\
 Operator .deb for crban: a systemd-timer-driven ban runner that reads journal \
 lines, counts IPv4 matches, and adds or removes addresses from nftables sets. \
 Build on (or for) the same OS suite as the target host. Does not enable any \
-Instance on install; copy an example config into /etc/crban and enable the \
-timer templates manually. See /usr/share/doc/crban/."""
+Instance on install; ships an example Instance config under /etc/crban and \
+timer templates for the operator to enable manually. See /usr/share/doc/crban/."""
 maintainer-scripts = "debian/"
 assets = [
     ["target/release/crban", "usr/bin/", "755"],
     ["README.md", "usr/share/doc/crban/README.md", "644"],
     ["examples/ssh.toml", "usr/share/doc/crban/examples/", "644"],
     ["examples/ssh.nft", "usr/share/doc/crban/examples/", "644"],
+    ["examples/ssh.toml", "etc/crban/", "644"],
     ["examples/systemd/crban@.service", "usr/share/doc/crban/examples/systemd/", "644"],
     ["examples/systemd/crban@.timer", "usr/share/doc/crban/examples/systemd/", "644"],
     ["examples/systemd/crban-sync@.service", "usr/share/doc/crban/examples/systemd/", "644"],
