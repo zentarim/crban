@@ -26,13 +26,18 @@ struct Cli {
 
 fn main() -> ExitCode {
     // Compact lines for journald/systemd, which already stamp each record.
-    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("warn"))
-        .target(env_logger::Target::Stderr)
-        .format(|buf, record| {
-            let style = buf.default_level_style(record.level());
-            writeln!(buf, "{style}{}{style:#}: {}", record.level(), record.args())
-        })
-        .init();
+    // Default write style is never: journal capture does not want ANSI codes.
+    env_logger::Builder::from_env(
+        env_logger::Env::default()
+            .default_filter_or("warn")
+            .default_write_style_or("never"),
+    )
+    .target(env_logger::Target::Stderr)
+    .format(|buf, record| {
+        let style = buf.default_level_style(record.level());
+        writeln!(buf, "{style}{}{style:#}: {}", record.level(), record.args())
+    })
+    .init();
 
     let cli = Cli::parse();
     match run_command(cli.command, &cli.config) {

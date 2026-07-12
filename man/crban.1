@@ -108,13 +108,14 @@ Whether
 .I env_logger
 emits ANSI styling (colors/bold) on stderr.
 Values:
+.BR never
+(default),
 .BR auto
-(default; style when stderr is a TTY),
-.BR always ,
-.BR never .
-Prefer
+(style when stderr is a TTY),
+.BR always .
+Default is
 .B never
-under systemd/journal capture if styled sequences are unwanted.
+so journald capture stays free of escape sequences.
 .TP
 .B DATE_FORMAT
 Optional
@@ -159,7 +160,7 @@ and
 .BR ENVIRONMENT ).
 Each line is
 .BI LEVEL :
-followed by the message (no timestamp or module path; journald supplies timestamps).
+followed by the message.
 Default filter is
 .B warn
 when
@@ -198,7 +199,8 @@ Examples:
 .nf
 .RS
 sudo env RUST_LOG=info crban \-\-command exec \-\-config /etc/crban/ssh.toml
-sudo env RUST_LOG=info RUST_LOG_STYLE=never \\
+sudo env RUST_LOG=info crban \-\-command sync \-\-config /etc/crban/ssh.toml
+sudo env RUST_LOG=info RUST_LOG_STYLE=always \\
   crban \-\-command sync \-\-config /etc/crban/ssh.toml
 .RE
 .fi
