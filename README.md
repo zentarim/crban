@@ -30,29 +30,29 @@ crban does **not** create nftables tables, sets, chains, or rules. Before it can
 
 ### Example nftables objects
 
-Declarative ruleset (table + set + drop rule), aligned with [`examples/sshd.toml`](examples/sshd.toml):
+Declarative ruleset (table + set + drop rule), aligned with [`examples/ssh.toml`](examples/ssh.toml):
 
-- [`examples/sshd.nft`](examples/sshd.nft)
+- [`examples/ssh.nft`](examples/ssh.nft)
 
 ```bash
-sudo nft -f examples/sshd.nft
+sudo nft -f examples/ssh.nft
 ```
 
-If `ip filter` / `input` already exists on the host, merge the `crban_sshd` set and drop rule into your policy instead of loading this file as-is.
+If `ip filter` / `input` already exists on the host, merge the `crban_ssh` set and drop rule into your policy instead of loading this file as-is.
 
 Equivalent one-shot commands:
 
 ```bash
 sudo nft add table ip filter
-sudo nft add set ip filter crban_sshd '{ type ipv4_addr; }'
+sudo nft add set ip filter crban_ssh '{ type ipv4_addr; }'
 sudo nft add chain ip filter input '{ type filter hook input priority filter; policy accept; }'
-sudo nft add rule ip filter input ip saddr @crban_sshd drop
+sudo nft add rule ip filter input ip saddr @crban_ssh drop
 ```
 
 ### Example config and systemd units
 
-- [`examples/sshd.toml`](examples/sshd.toml) — Instance config (SPEC §4 shape)
-- [`examples/sshd.nft`](examples/sshd.nft) — nftables table / set / drop rule for that Instance
+- [`examples/ssh.toml`](examples/ssh.toml) — Instance config (SPEC §4 shape)
+- [`examples/ssh.nft`](examples/ssh.nft) — nftables table / set / drop rule for that Instance
 - [`examples/systemd/crban@.service`](examples/systemd/crban@.service) — oneshot template (`exec`)
 - [`examples/systemd/crban@.timer`](examples/systemd/crban@.timer) — timer template
 - [`examples/systemd/crban-sync@.service`](examples/systemd/crban-sync@.service) — boot Sync oneshot (restore Elements after reboot)
@@ -68,13 +68,12 @@ cargo deb
 sudo dpkg -i target/debian/crban_*.deb
 ```
 
-The package installs `/usr/bin/crban`, systemd templates, bash completion, and examples under `/usr/share/doc/crban/examples/`. It creates empty `/etc/crban` and does **not** enable any Instance. After install:
+The package installs `/usr/bin/crban`, `man crban`, systemd templates, bash completion, examples under `/usr/share/doc/crban/examples/`, and a copy of the example Instance config at `/etc/crban/ssh.toml` (Debian conffile). It creates `/var/lib/crban` and does **not** enable any Instance. After install:
 
 ```bash
-sudo cp /usr/share/doc/crban/examples/sshd.toml /etc/crban/sshd.toml
-# adjust config; load nftables objects (see examples/sshd.nft)
-sudo systemctl enable --now crban@sshd.timer
-sudo systemctl enable --now crban-sync@sshd.service
+# adjust /etc/crban/ssh.toml; load nftables objects (see examples/ssh.nft)
+sudo systemctl enable --now crban@ssh.timer
+sudo systemctl enable --now crban-sync@ssh.service
 ```
 
 `apt remove` disables Instance units and deletes `/var/lib/crban` (Ban Ledger). `apt purge` also deletes `/etc/crban`. Upgrades keep both. See [ADR 0009](docs/adr/0009-deb-remove-drops-ban-ledger.md).
@@ -84,16 +83,21 @@ sudo systemctl enable --now crban-sync@sshd.service
 ```bash
 sudo install -m755 target/release/crban /usr/bin/crban
 sudo install -d /etc/crban /var/lib/crban
-sudo install -m644 examples/sshd.toml /etc/crban/sshd.toml
+sudo install -m644 examples/ssh.toml /etc/crban/ssh.toml
 sudo install -m644 examples/systemd/crban@.service /usr/lib/systemd/system/
 sudo install -m644 examples/systemd/crban@.timer /usr/lib/systemd/system/
 sudo install -m644 examples/systemd/crban-sync@.service /usr/lib/systemd/system/
 sudo install -m644 examples/bash-completion/crban \
   /usr/share/bash-completion/completions/crban
+sudo install -d /usr/share/man/man1
+sudo install -m644 man/crban.1 /usr/share/man/man1/crban.1
+sudo mandb -q
 sudo systemctl daemon-reload
-sudo systemctl enable --now crban@sshd.timer
-sudo systemctl enable --now crban-sync@sshd.service
+sudo systemctl enable --now crban@ssh.timer
+sudo systemctl enable --now crban-sync@ssh.service
 ```
+
+CLI reference: `man crban` (source: [`man/crban.1`](man/crban.1)).
 
 For the current shell only (no system install):
 
@@ -104,13 +108,13 @@ source examples/bash-completion/crban
 Manual one-shot:
 
 ```bash
-sudo crban --command exec --config /etc/crban/sshd.toml
+sudo crban --command exec --config /etc/crban/ssh.toml
 # Ban/Unban summary on stderr when verbose:
-sudo env RUST_LOG=info crban --command exec --config /etc/crban/sshd.toml
+sudo env RUST_LOG=info crban --command exec --config /etc/crban/ssh.toml
 
 # Sync: Unban expired + re-add Elements for currently banned (e.g. after reboot / flushed set)
-sudo crban --command sync --config /etc/crban/sshd.toml
-sudo env RUST_LOG=info crban --command sync --config /etc/crban/sshd.toml
+sudo crban --command sync --config /etc/crban/ssh.toml
+sudo env RUST_LOG=info crban --command sync --config /etc/crban/ssh.toml
 ```
 
 Default log filter is `warn` on **stderr** only (`exec` / `sync` write no stdout on success). Overlapping runs for the same Instance are serialized with a non-blocking file lock.
@@ -119,35 +123,35 @@ Default log filter is `warn` on **stderr** only (`exec` / `sync` write no stdout
 
 ```bash
 # Active Bans (Ban Ledger `ban_clock > 0`); warns on stderr if an Element is missing
-sudo crban --command active --config /etc/crban/sshd.toml
+sudo crban --command active --config /etc/crban/ssh.toml
 
 # Unban History (Ban Ledger `ban_clock < 0`); Ban Ledger only
-sudo crban --command history --config /etc/crban/sshd.toml
+sudo crban --command history --config /etc/crban/ssh.toml
 
 # Optional: format time columns with strftime in UTC
 sudo env DATE_FORMAT='%Y-%m-%dT%H:%M:%SZ' \
-  crban --command active --config /etc/crban/sshd.toml
+  crban --command active --config /etc/crban/ssh.toml
 ```
 
 ### Monitoring nftables / Ban state
 
-Names below match [`examples/sshd.toml`](examples/sshd.toml) (`ip filter` / `crban_sshd`). Adjust table and set to your config.
+Names below match [`examples/ssh.toml`](examples/ssh.toml) (`ip filter` / `crban_ssh`). Adjust table and set to your config.
 
 ```bash
 # Set definition and current Elements (banned IPv4 addresses)
-sudo nft list set ip filter crban_sshd
+sudo nft list set ip filter crban_ssh
 
 # Compact element list only
-sudo nft -j list set ip filter crban_sshd | jq '.nftables[] | select(.set) | .set.elem'
+sudo nft -j list set ip filter crban_ssh | jq '.nftables[] | select(.set) | .set.elem'
 
 # Table overview (sets, chains, rules)
 sudo nft list table ip filter
 
 # Rules that reference the set
-sudo nft list table ip filter | grep -n crban_sshd
+sudo nft list table ip filter | grep -n crban_ssh
 
 # Element count (JSON; needs jq)
-sudo nft -j list set ip filter crban_sshd \
+sudo nft -j list set ip filter crban_ssh \
   | jq '[.nftables[] | select(.set != null) | .set.elem // [] | length] | add // 0'
 
 # Ban Ledger (violations + ban_clock); table name = instance_name
@@ -156,7 +160,7 @@ sqlite3 /var/lib/crban/crban.db \
   "SELECT printf('%d.%d.%d.%d', ipv4>>24&255, ipv4>>16&255, ipv4>>8&255, ipv4&255) AS ip,
           violations_count,
           datetime(ban_clock, 'unixepoch') AS ban_until_utc
-   FROM sshd
+   FROM ssh
    WHERE ban_clock > 0
    ORDER BY ban_clock;"
 
@@ -165,13 +169,13 @@ sqlite3 /var/lib/crban/crban.db \
   "SELECT printf('%d.%d.%d.%d', ipv4>>24&255, ipv4>>16&255, ipv4>>8&255, ipv4&255) AS ip,
           violations_count,
           datetime(-ban_clock, 'unixepoch') AS last_unban_utc
-   FROM sshd
+   FROM ssh
    WHERE ban_clock < 0
    ORDER BY ban_clock;"
 
 # Timer / last oneshot result
-systemctl status crban@sshd.timer crban@sshd.service
-journalctl -u crban@sshd.service -n 50 --no-pager
+systemctl status crban@ssh.timer crban@ssh.service
+journalctl -u crban@ssh.service -n 50 --no-pager
 ```
 
 ## Integration tests
@@ -192,6 +196,11 @@ sudo env "PATH=$PATH" "HOME=$HOME" \
 That suite includes nft Element round-trips, journal reads, `--command active` / `history` status tests, and `--command sync` Ban Ledger ↔ Nft Set repair.
 
 Normal `cargo test` / `check.sh` never compiles these privileged tests.
+
+Tests must run single-threaded (`RUST_TEST_THREADS=1` via `.cargo/config.toml`,
+or `--test-threads 1`). Do not raise that above 1: Ban Ledger log-capture tests
+use a process-global logger without locks and can race under parallel harness
+threads.
 
 ## License
 

@@ -1,0 +1,5 @@
+# Keep cargo test single-threaded. Ban Ledger tests install a process-global
+# CaptureLogger and write to thread-local storage without locks; raising
+# RUST_TEST_THREADS or --test-threads above 1 can race and flake.
+[env]
+RUST_TEST_THREADS = "1"

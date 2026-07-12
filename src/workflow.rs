@@ -2,12 +2,35 @@
 
 use std::collections::{HashMap, HashSet};
 
+use log::info;
 use thiserror::Error;
 
 use crate::config::Config;
 use crate::duration::ban_duration_secs;
-use crate::ipv4::parse_ipv4;
+use crate::ipv4::{format_ipv4, parse_ipv4};
 use crate::ledger::{BanLedger, LedgerError, unix_secs_to_i64};
+
+/// Stderr `info` line for one Ban (key=value; SPEC logging style).
+fn ban_info_line(
+    instance: &str,
+    ipv4: u32,
+    violations_count: u64,
+    ban_clock: i64,
+    duration_secs: u64,
+) -> String {
+    format!(
+        "instance={instance} ban ipv4={} violations_count={violations_count} ban_clock={ban_clock} duration_secs={duration_secs}",
+        format_ipv4(ipv4)
+    )
+}
+
+/// Stderr `info` line for one Unban (key=value; SPEC logging style).
+fn unban_info_line(instance: &str, ipv4: u32, unbanned_at: u64) -> String {
+    format!(
+        "instance={instance} unban ipv4={} unbanned_at={unbanned_at}",
+        format_ipv4(ipv4)
+    )
+}
 
 /// Nftables backend used by the workflow (resolved set, Ban add, Unban delete).
 pub trait NftBackend {
@@ -116,6 +139,7 @@ fn unban_pass(
         // ADR-0004: nft first; on nft failure do not write Unban History.
         nft.delete_element(ipv4)?;
         ledger.record_unban(ipv4, now)?;
+        info!("{}", unban_info_line(ledger.instance_name(), ipv4, now));
         unbanned += 1;
     }
     Ok(unbanned)
@@ -190,6 +214,16 @@ fn ban_pass(
             // ADR-0004: nft first; on nft failure do not write ledger.
             nft.add_element(ip)?;
             ledger.upsert_ban(ip, violations_count, ban_clock)?;
+            info!(
+                "{}",
+                ban_info_line(
+                    &cfg.instance_name,
+                    ip,
+                    violations_count,
+                    ban_clock,
+                    duration,
+                )
+            );
             banned_this_run.insert(ip);
             banned += 1;
         }
@@ -202,7 +236,6 @@ fn ban_pass(
 mod tests {
     use super::*;
     use std::path::PathBuf;
-    use std::sync::Mutex;
 
     use crate::ipv4::format_ipv4;
 
@@ -269,7 +302,7 @@ mod tests {
     struct MockJournal {
         messages: Vec<String>,
         fail: bool,
-        calls: Mutex<u32>,
+        calls: u32,
     }
 
     impl MockJournal {
@@ -277,7 +310,7 @@ mod tests {
             Self {
                 messages,
                 fail: false,
-                calls: Mutex::new(0),
+                calls: 0,
             }
         }
     }
@@ -289,7 +322,7 @@ mod tests {
             _window_secs: u64,
             _now: u64,
         ) -> Result<Vec<String>, JournalError> {
-            *self.calls.lock().unwrap() += 1;
+            self.calls += 1;
             if self.fail {
                 return Err(JournalError("journal unavailable".into()));
             }
@@ -301,10 +334,10 @@ mod tests {
         let sqlite = dir.path().join("crban.db");
         let toml = format!(
             r#"
-instance_name = "sshd"
+instance_name = "ssh"
 nft_table = "filter"
-nft_set = "crban_sshd"
-journal_unit = "sshd.service"
+nft_set = "crban_ssh"
+journal_unit = "ssh.service"
 journal_window_secs = 600
 max_occurrence_count = {max_occurrence_count}
 ban_time_secs = 3600
@@ -338,7 +371,7 @@ sqlite_path = "{}"
         let err = run_passes(&cfg, &ledger, &mut nft, &mut journal, 100).unwrap_err();
         assert!(matches!(err, WorkflowError::Nft(_)));
         assert_eq!(nft.ops, vec![NftOp::Resolve]);
-        assert_eq!(*journal.calls.lock().unwrap(), 0);
+        assert_eq!(journal.calls, 0);
         // Ledger unchanged (still expired / banned clock set).
         assert_eq!(ledger.get_row(ip1).unwrap().unwrap().ban_clock, 50);
     }
@@ -397,7 +430,7 @@ sqlite_path = "{}"
         let err = run_passes(&cfg, &ledger, &mut nft, &mut journal, 100).unwrap_err();
         assert!(matches!(err, WorkflowError::Nft(_)));
         assert_eq!(ledger.get_row(expired).unwrap().unwrap().ban_clock, 80);
-        assert_eq!(*journal.calls.lock().unwrap(), 0);
+        assert_eq!(journal.calls, 0);
     }
 
     #[test]
@@ -441,6 +474,21 @@ sqlite_path = "{}"
     }
 
     #[test]
+    fn ban_info_line_includes_instance_ip_and_clock() {
+        let line = ban_info_line("ssh", ip("192.0.2.77"), 3, 1_000 + 7_200, 7_200);
+        assert_eq!(
+            line,
+            "instance=ssh ban ipv4=192.0.2.77 violations_count=3 ban_clock=8200 duration_secs=7200"
+        );
+    }
+
+    #[test]
+    fn unban_info_line_includes_instance_ip_and_unbanned_at() {
+        let line = unban_info_line("ssh", ip("198.51.100.1"), 100);
+        assert_eq!(line, "instance=ssh unban ipv4=198.51.100.1 unbanned_at=100");
+    }
+
+    #[test]
     fn banned_this_run_bans_at_most_once() {
         let dir = tempfile::tempdir().unwrap();
         let (cfg, ledger) = fixture(&dir, 2);
@@ -475,10 +523,10 @@ sqlite_path = "{}"
         let sqlite = dir.path().join("crban.db");
         let cfg = Config::parse(&format!(
             r#"
-instance_name = "sshd"
+instance_name = "ssh"
 nft_table = "filter"
-nft_set = "crban_sshd"
-journal_unit = "sshd.service"
+nft_set = "crban_ssh"
+journal_unit = "ssh.service"
 journal_window_secs = 600
 max_occurrence_count = 1
 ban_time_secs = 60

@@ -178,10 +178,10 @@ mod tests {
 
     fn valid_toml() -> String {
         r#"
-instance_name = "sshd"
+instance_name = "ssh"
 nft_table = "filter"
-nft_set = "crban_sshd"
-journal_unit = "sshd.service"
+nft_set = "crban_ssh"
+journal_unit = "ssh.service"
 journal_window_secs = 600
 max_occurrence_count = 5
 ban_time_secs = 3600
@@ -196,10 +196,10 @@ sqlite_path = "/var/lib/crban/crban.db"
     #[test]
     fn parse_valid_example() {
         let cfg = Config::parse(&valid_toml()).unwrap();
-        assert_eq!(cfg.instance_name, "sshd");
+        assert_eq!(cfg.instance_name, "ssh");
         assert_eq!(cfg.nft_table, "filter");
-        assert_eq!(cfg.nft_set, "crban_sshd");
-        assert_eq!(cfg.journal_unit, "sshd.service");
+        assert_eq!(cfg.nft_set, "crban_ssh");
+        assert_eq!(cfg.journal_unit, "ssh.service");
         assert_eq!(cfg.journal_window_secs, 600);
         assert_eq!(cfg.max_occurrence_count, 5);
         assert_eq!(cfg.ban_time_secs, 3600);
@@ -220,10 +220,10 @@ sqlite_path = "/var/lib/crban/crban.db"
     #[test]
     fn load_from_file() {
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("sshd.toml");
+        let path = dir.path().join("ssh.toml");
         fs::write(&path, valid_toml()).unwrap();
         let cfg = Config::load(&path).unwrap();
-        assert_eq!(cfg.instance_name, "sshd");
+        assert_eq!(cfg.instance_name, "ssh");
     }
 
     #[test]
@@ -235,7 +235,7 @@ sqlite_path = "/var/lib/crban/crban.db"
     #[test]
     fn reject_bad_instance_names() {
         for name in ["", "1bad", "has-dash", "has.dot", "has space", "a/b"] {
-            let text = valid_toml().replace("sshd", name);
+            let text = valid_toml().replace("ssh", name);
             let err = Config::parse(&text).unwrap_err();
             assert!(
                 matches!(err, ConfigError::InstanceName { .. }),
@@ -247,7 +247,7 @@ sqlite_path = "/var/lib/crban/crban.db"
     #[test]
     fn reject_instance_name_too_long() {
         let long = "a".repeat(INSTANCE_NAME_MAX_LEN + 1);
-        let text = valid_toml().replace("sshd", &long);
+        let text = valid_toml().replace("ssh", &long);
         assert!(matches!(
             Config::parse(&text).unwrap_err(),
             ConfigError::InstanceName { .. }
@@ -258,7 +258,7 @@ sqlite_path = "/var/lib/crban/crban.db"
     fn accept_boundary_instance_name() {
         let name = format!("_{}", "a".repeat(INSTANCE_NAME_MAX_LEN - 1));
         assert_eq!(name.len(), INSTANCE_NAME_MAX_LEN);
-        let text = valid_toml().replace("sshd", &name);
+        let text = valid_toml().replace("ssh", &name);
         let cfg = Config::parse(&text).unwrap();
         assert_eq!(cfg.instance_name, name);
     }

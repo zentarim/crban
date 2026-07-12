@@ -368,7 +368,7 @@ pub fn unban_history_ban_clock(now: u64, instance: &str) -> i64 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::{Mutex, MutexGuard, OnceLock};
+    use std::cell::RefCell;
 
     fn open_temp(instance: &str) -> (tempfile::TempDir, BanLedger) {
         let dir = tempfile::tempdir().unwrap();
@@ -501,7 +501,7 @@ mod tests {
 
     #[test]
     fn write_clamp_emits_warning() {
-        let _log = capture_log();
+        capture_log();
         let (_dir, ledger) = open_temp("sshd");
         clear_captured();
         ledger.upsert_ban(1, u64::MAX, 1).unwrap();
@@ -516,7 +516,7 @@ mod tests {
 
     #[test]
     fn write_clamp_on_unban_history_now() {
-        let _log = capture_log();
+        capture_log();
         clear_captured();
         let clock = unban_history_ban_clock(u64::MAX, "sshd");
         assert_eq!(clock, -i64::MAX);
@@ -653,10 +653,15 @@ mod tests {
         );
     }
 
-    // --- test log capture (process-global; serialized) ---
+    // --- test log capture (requires --test-threads=1 / RUST_TEST_THREADS=1) ---
+    //
+    // CaptureLogger is process-global and writes to thread-local storage with no
+    // locks. Do not raise test parallelism above 1: parallel tests can race on
+    // the global logger and the capture buffer and flake.
 
-    static LOG_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
-    static CAPTURED: OnceLock<Mutex<Vec<String>>> = OnceLock::new();
+    thread_local! {
+        static CAPTURED: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+    }
 
     struct CaptureLogger;
 
@@ -667,36 +672,24 @@ mod tests {
 
         fn log(&self, record: &log::Record) {
             if self.enabled(record.metadata()) {
-                CAPTURED
-                    .get_or_init(|| Mutex::new(Vec::new()))
-                    .lock()
-                    .unwrap()
-                    .push(record.args().to_string());
+                CAPTURED.with(|c| c.borrow_mut().push(record.args().to_string()));
             }
         }
 
         fn flush(&self) {}
     }
 
-    fn capture_log() -> MutexGuard<'static, ()> {
-        let guard = LOG_LOCK.get_or_init(|| Mutex::new(())).lock().unwrap();
+    fn capture_log() {
         let _ = log::set_boxed_logger(Box::new(CaptureLogger));
         log::set_max_level(log::LevelFilter::Warn);
         clear_captured();
-        guard
     }
 
     fn clear_captured() {
-        if let Some(m) = CAPTURED.get() {
-            m.lock().unwrap().clear();
-        }
+        CAPTURED.with(|c| c.borrow_mut().clear());
     }
 
     fn captured_messages() -> Vec<String> {
-        CAPTURED
-            .get_or_init(|| Mutex::new(Vec::new()))
-            .lock()
-            .unwrap()
-            .clone()
+        CAPTURED.with(|c| c.borrow().clone())
     }
 }
