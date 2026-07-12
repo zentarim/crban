@@ -1,7 +1,11 @@
 SHELL := /bin/bash
 .DEFAULT_GOAL := all
 
-all: lint test release
+CARGO_VALGRIND_VERSION := 2.4.1
+VALGRINDFLAGS := --suppressions=$(CURDIR)/valgrind.supp
+export VALGRINDFLAGS
+
+all: lint unit-test test release
 
 clean:
 	cargo clean
@@ -15,8 +19,14 @@ release:
 deb: test
 	cargo deb
 
-unit-test:
-	cargo test --release
+ensure-cargo-valgrind:
+	@if ! cargo valgrind --help >/dev/null 2>&1; then \
+		echo "Installing cargo-valgrind $(CARGO_VALGRIND_VERSION) (--locked)..."; \
+		cargo install cargo-valgrind --version $(CARGO_VALGRIND_VERSION) --locked; \
+	fi
+
+unit-test: ensure-cargo-valgrind
+	cargo valgrind test
 
 test:
 	sudo env "PATH=$(PATH)" "HOME=$(HOME)" \
