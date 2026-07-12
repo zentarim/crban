@@ -50,8 +50,9 @@ The binary is `target/release/crban`.
 ### Unit tests (Valgrind)
 
 `make unit-test` runs debug unit tests under Valgrind via `cargo valgrind test`
-(no `--features integration`). Project suppressions live in [`valgrind.supp`](valgrind.supp)
-and are passed through `VALGRINDFLAGS`. `make all` runs this gate before the
+(no `--features integration`). `VALGRINDFLAGS` enables full leak checking and
+treats all leak kinds (including reachable) as errors. Project suppressions live
+in [`valgrind.supp`](valgrind.supp). `make all` runs this gate before the
 privileged integration suite.
 
 ## Operator setup
