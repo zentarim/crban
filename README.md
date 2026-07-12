@@ -68,7 +68,7 @@ cargo deb
 sudo dpkg -i target/debian/crban_*.deb
 ```
 
-The package installs `/usr/bin/crban`, systemd templates, bash completion, and examples under `/usr/share/doc/crban/examples/`. It creates empty `/etc/crban` and does **not** enable any Instance. After install:
+The package installs `/usr/bin/crban`, systemd templates, bash completion, and examples under `/usr/share/doc/crban/examples/`. It creates empty `/etc/crban` and `/var/lib/crban` and does **not** enable any Instance. After install:
 
 ```bash
 sudo cp /usr/share/doc/crban/examples/sshd.toml /etc/crban/sshd.toml
