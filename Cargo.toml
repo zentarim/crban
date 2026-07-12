@@ -5,7 +5,42 @@ edition = "2024"
 rust-version = "1.97.0"
 license = "MIT"
 description = "systemd-timer-driven ban runner for nftables sets"
+authors = ["Konstantin Nigmatullin <rangolit@gmail.com>"]
 publish = false
+
+[package.metadata.deb]
+maintainer = "Konstantin Nigmatullin <rangolit@gmail.com>"
+copyright = "2026, Konstantin Nigmatullin <rangolit@gmail.com>"
+license-file = ["LICENSE", "0"]
+section = "admin"
+priority = "optional"
+depends = ["$auto", "systemd"]
+recommends = ["nftables"]
+suggests = ["bash-completion"]
+extended-description = """\
+Operator .deb for crban: a systemd-timer-driven ban runner that reads journal \
+lines, counts IPv4 matches, and adds or removes addresses from nftables sets. \
+Build on (or for) the same OS suite as the target host. Does not enable any \
+Instance on install; copy an example config into /etc/crban and enable the \
+timer templates manually. See /usr/share/doc/crban/."""
+maintainer-scripts = "debian/"
+assets = [
+    ["target/release/crban", "usr/bin/", "755"],
+    ["README.md", "usr/share/doc/crban/README.md", "644"],
+    ["examples/sshd.toml", "usr/share/doc/crban/examples/", "644"],
+    ["examples/sshd.nft", "usr/share/doc/crban/examples/", "644"],
+    ["examples/systemd/crban@.service", "usr/share/doc/crban/examples/systemd/", "644"],
+    ["examples/systemd/crban@.timer", "usr/share/doc/crban/examples/systemd/", "644"],
+    ["examples/systemd/crban-sync@.service", "usr/share/doc/crban/examples/systemd/", "644"],
+    ["examples/systemd/crban@.service", "lib/systemd/system/", "644"],
+    ["examples/systemd/crban@.timer", "lib/systemd/system/", "644"],
+    ["examples/systemd/crban-sync@.service", "lib/systemd/system/", "644"],
+    [
+        "examples/bash-completion/crban",
+        "usr/share/bash-completion/completions/crban",
+        "644",
+    ],
+]
 
 [features]
 default = []

@@ -7,7 +7,7 @@ Before=crban@%i.service
 [Service]
 Type=oneshot
 # Config path: /etc/crban/%i.toml (e.g. enable crban-sync@sshd → /etc/crban/sshd.toml).
-ExecStart=/usr/local/bin/crban --command sync --config /etc/crban/%i.toml
+ExecStart=/usr/bin/crban --command sync --config /etc/crban/%i.toml
 # Needs nftables netlink (typically CAP_NET_ADMIN / root). No journal read required.
 StateDirectory=crban
 # Optional Unban/ensure summaries on stderr:

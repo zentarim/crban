@@ -1,0 +1,23 @@
+#!/bin/sh
+set -e
+
+case "$1" in
+remove)
+	# ADR 0009: Ban Ledger is regenerable; drop it when the package is removed.
+	rm -rf /var/lib/crban
+	if [ -d /run/systemd/system ]; then
+		systemctl --system daemon-reload >/dev/null || true
+	fi
+	;;
+purge)
+	rm -rf /var/lib/crban
+	rm -rf /etc/crban
+	if [ -d /run/systemd/system ]; then
+		systemctl --system daemon-reload >/dev/null || true
+	fi
+	;;
+upgrade|failed-upgrade|abort-install|abort-upgrade|disappear)
+	;;
+esac
+
+exit 0

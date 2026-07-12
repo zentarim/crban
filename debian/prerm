@@ -1,0 +1,31 @@
+#!/bin/sh
+set -e
+
+disable_instances() {
+	unit_glob="$1"
+	if [ ! -d /run/systemd/system ]; then
+		return 0
+	fi
+	# Best-effort: stop/disable every enabled Instance of the template.
+	systemctl list-units --full --all --no-legend --no-pager "$unit_glob" 2>/dev/null |
+		awk '{print $1}' |
+		while read -r unit; do
+			[ -n "$unit" ] || continue
+			systemctl disable --now "$unit" >/dev/null 2>&1 || true
+		done
+	systemctl list-unit-files --full --no-legend --no-pager "$unit_glob" 2>/dev/null |
+		awk '{print $1}' |
+		while read -r unit; do
+			[ -n "$unit" ] || continue
+			systemctl disable --now "$unit" >/dev/null 2>&1 || true
+		done
+}
+
+case "$1" in
+remove)
+	disable_instances 'crban@*.timer'
+	disable_instances 'crban-sync@*.service'
+	;;
+esac
+
+exit 0

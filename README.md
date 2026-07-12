@@ -58,15 +58,36 @@ sudo nft add rule ip filter input ip saddr @crban_sshd drop
 - [`examples/systemd/crban-sync@.service`](examples/systemd/crban-sync@.service) — boot Sync oneshot (restore Elements after reboot)
 - [`examples/bash-completion/crban`](examples/bash-completion/crban) — bash completion for `--command` / `--config`
 
-Install sketch (adjust paths for your packaging):
+### Debian package (recommended)
+
+Build an operator `.deb` on (or for) the same OS suite as the target host:
 
 ```bash
-sudo install -m755 target/release/crban /usr/local/bin/crban
+cargo install cargo-deb
+cargo deb
+sudo dpkg -i target/debian/crban_*.deb
+```
+
+The package installs `/usr/bin/crban`, systemd templates, bash completion, and examples under `/usr/share/doc/crban/examples/`. It creates empty `/etc/crban` and does **not** enable any Instance. After install:
+
+```bash
+sudo cp /usr/share/doc/crban/examples/sshd.toml /etc/crban/sshd.toml
+# adjust config; load nftables objects (see examples/sshd.nft)
+sudo systemctl enable --now crban@sshd.timer
+sudo systemctl enable --now crban-sync@sshd.service
+```
+
+`apt remove` disables Instance units and deletes `/var/lib/crban` (Ban Ledger). `apt purge` also deletes `/etc/crban`. Upgrades keep both. See [ADR 0009](docs/adr/0009-deb-remove-drops-ban-ledger.md).
+
+### Manual install (from source)
+
+```bash
+sudo install -m755 target/release/crban /usr/bin/crban
 sudo install -d /etc/crban /var/lib/crban
 sudo install -m644 examples/sshd.toml /etc/crban/sshd.toml
-sudo install -m644 examples/systemd/crban@.service /etc/systemd/system/
-sudo install -m644 examples/systemd/crban@.timer /etc/systemd/system/
-sudo install -m644 examples/systemd/crban-sync@.service /etc/systemd/system/
+sudo install -m644 examples/systemd/crban@.service /usr/lib/systemd/system/
+sudo install -m644 examples/systemd/crban@.timer /usr/lib/systemd/system/
+sudo install -m644 examples/systemd/crban-sync@.service /usr/lib/systemd/system/
 sudo install -m644 examples/bash-completion/crban \
   /usr/share/bash-completion/completions/crban
 sudo systemctl daemon-reload
