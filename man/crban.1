@@ -54,7 +54,13 @@ Writes no stdout on success.
 .B active
 List Active Bans from the Ban Ledger
 .RI ( ban_clock " > 0)"
-as a TSV table on stdout.
+as a TSV table on stdout
+.RI ( IPv4 ,
+.IR Violations ,
+.IR "Unban at" ,
+.IR "Unban in" ).
+.B Unban in
+is seconds remaining until Ban Clock expiry (0 if already overdue).
 Verifies each row against the Nft Set; missing Elements produce warnings on
 stderr.
 Exit stays 0 if the read otherwise succeeded.
@@ -113,13 +119,19 @@ under systemd/journal capture if styled sequences are unwanted.
 .B DATE_FORMAT
 Optional
 .I strftime
-pattern for time columns in
+pattern for timestamp columns
+.RI ( "Unban at" ,
+.IR "Unbanned at" )
+in
 .B active
 and
 .B history
 TSV output.
+Does not affect
+.BR "Unban in"
+(always decimal seconds remaining).
 Rendered in UTC.
-When unset, time cells are Unix seconds (decimal).
+When unset, timestamp cells are Unix seconds (decimal).
 An empty, non\-UTF\-8, or invalid pattern causes a non\-zero exit.
 Example:
 .BR DATE_FORMAT='%Y\-%m\-%dT%H:%M:%SZ' .

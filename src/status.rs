@@ -5,6 +5,7 @@ use std::ffi::CString;
 use std::io::{self, Write};
 use std::mem::MaybeUninit;
 use std::path::Path;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use log::warn;
 use thiserror::Error;
@@ -30,8 +31,23 @@ pub enum StatusError {
     Nft(#[from] NftError),
     #[error("invalid DATE_FORMAT: {0}")]
     DateFormat(String),
+    #[error("system clock before Unix epoch: {0}")]
+    Clock(std::time::SystemTimeError),
     #[error("write stdout: {0}")]
     Io(#[from] io::Error),
+}
+
+/// Seconds remaining until Ban Clock expiry; overdue Active Bans report `0`.
+pub fn seconds_until_unban(ban_clock: i64, now: i64) -> i64 {
+    (ban_clock - now).max(0)
+}
+
+fn unix_now_secs() -> Result<i64, StatusError> {
+    let secs = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_err(StatusError::Clock)?
+        .as_secs();
+    Ok(i64::try_from(secs).unwrap_or(i64::MAX))
 }
 
 /// Format a Unix-seconds instant for a TSV cell.
@@ -97,18 +113,33 @@ fn write_tsv_line(out: &mut impl Write, cols: &[&str]) -> Result<(), StatusError
     Ok(())
 }
 
-fn write_status_rows(
+fn write_active_rows(
     out: &mut impl Write,
     rows: &[LedgerRow],
-    time_header: &str,
-    time_secs: impl Fn(&LedgerRow) -> i64,
+    now: i64,
     date_format: Option<&str>,
 ) -> Result<(), StatusError> {
-    write_tsv_line(out, &["IPv4", "Violations", time_header])?;
+    write_tsv_line(out, &["IPv4", "Violations", "Unban at", "Unban in"])?;
     for row in rows {
         let ip = format_ipv4(row.ipv4);
         let violations = row.violations_count.to_string();
-        let when = format_time_cell(time_secs(row), date_format)?;
+        let when = format_time_cell(row.ban_clock, date_format)?;
+        let unban_in = seconds_until_unban(row.ban_clock, now).to_string();
+        write_tsv_line(out, &[&ip, &violations, &when, &unban_in])?;
+    }
+    Ok(())
+}
+
+fn write_history_rows(
+    out: &mut impl Write,
+    rows: &[LedgerRow],
+    date_format: Option<&str>,
+) -> Result<(), StatusError> {
+    write_tsv_line(out, &["IPv4", "Violations", "Unbanned at"])?;
+    for row in rows {
+        let ip = format_ipv4(row.ipv4);
+        let violations = row.violations_count.to_string();
+        let when = format_time_cell(-row.ban_clock, date_format)?;
         write_tsv_line(out, &[&ip, &violations, &when])?;
     }
     Ok(())
@@ -127,14 +158,9 @@ pub fn run_active(
     let elements = nft.list_elements()?;
     let rows = ledger.list_active_bans()?;
     let date_format = date_format_from_env()?;
+    let now = unix_now_secs()?;
     // Print only after nft+ledger succeeded (no partial TSV on failure).
-    write_status_rows(
-        out,
-        &rows,
-        "Unban at",
-        |r| r.ban_clock,
-        date_format.as_deref(),
-    )?;
+    write_active_rows(out, &rows, now, date_format.as_deref())?;
     warn_missing_elements(&cfg.instance_name, &rows, &elements);
     Ok(())
 }
@@ -146,13 +172,7 @@ pub fn run_history(config_path: &Path, out: &mut impl Write) -> Result<(), Statu
     let ledger = BanLedger::open_existing(&cfg.sqlite_path, &cfg.instance_name)?;
     let rows = ledger.list_unban_history()?;
     let date_format = date_format_from_env()?;
-    write_status_rows(
-        out,
-        &rows,
-        "Unbanned at",
-        |r| -r.ban_clock,
-        date_format.as_deref(),
-    )?;
+    write_history_rows(out, &rows, date_format.as_deref())?;
     Ok(())
 }
 
@@ -199,6 +219,13 @@ mod tests {
     }
 
     #[test]
+    fn seconds_until_unban_remaining_and_overdue() {
+        assert_eq!(seconds_until_unban(1_000, 900), 100);
+        assert_eq!(seconds_until_unban(1_000, 1_000), 0);
+        assert_eq!(seconds_until_unban(1_000, 1_050), 0);
+    }
+
+    #[test]
     fn write_active_tsv_shape() {
         let rows = vec![
             LedgerRow {
@@ -213,11 +240,11 @@ mod tests {
             },
         ];
         let mut buf = Vec::new();
-        write_status_rows(&mut buf, &rows, "Unban at", |r| r.ban_clock, None).unwrap();
+        write_active_rows(&mut buf, &rows, 90, None).unwrap();
         let text = String::from_utf8(buf).unwrap();
         assert_eq!(
             text,
-            "IPv4\tViolations\tUnban at\n192.0.2.1\t2\t100\n192.0.2.2\t1\t200\n"
+            "IPv4\tViolations\tUnban at\tUnban in\n192.0.2.1\t2\t100\t10\n192.0.2.2\t1\t200\t110\n"
         );
     }
 
@@ -229,7 +256,7 @@ mod tests {
             ban_clock: -1_700_000_000,
         }];
         let mut buf = Vec::new();
-        write_status_rows(&mut buf, &rows, "Unbanned at", |r| -r.ban_clock, None).unwrap();
+        write_history_rows(&mut buf, &rows, None).unwrap();
         let text = String::from_utf8(buf).unwrap();
         assert!(text.contains("127.0.0.1\t3\t1700000000\n"), "{text}");
     }
@@ -356,11 +383,11 @@ sqlite_path = "{sqlite}"
         run_active(&fx.config_path, &mut nft, &mut active_out).expect("active");
         let active_text = String::from_utf8(active_out).unwrap();
         assert!(
-            active_text.starts_with("IPv4\tViolations\tUnban at\n"),
+            active_text.starts_with("IPv4\tViolations\tUnban at\tUnban in\n"),
             "{active_text}"
         );
         assert!(
-            active_text.contains("192.0.2.21\t2\t1800000000\n"),
+            active_text.contains("192.0.2.21\t2\t1800000000\t"),
             "{active_text}"
         );
         assert!(
@@ -391,7 +418,7 @@ sqlite_path = "{sqlite}"
         run_active(&fx.config_path, &mut nft, &mut drift_out).expect("active with drift");
         let drift_text = String::from_utf8(drift_out).unwrap();
         assert!(
-            drift_text.contains("192.0.2.21\t2\t1800000000\n"),
+            drift_text.contains("192.0.2.21\t2\t1800000000\t"),
             "{drift_text}"
         );
 

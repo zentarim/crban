@@ -187,7 +187,7 @@ max_occurrence_count = 5
 ban_time_secs = 3600
 ban_time_factor = 2.0
 ban_time_max_secs = 86400
-regexp = 'Failed password for .* from (?<ipv4>\d+\.\d+\.\d+\.\d+)'
+regexp = 'authentication failure; .* rhost=(?<ipv4>\d+\.\d+\.\d+\.\d+)'
 sqlite_path = "/var/lib/crban/crban.db"
 "#
         .to_owned()
