@@ -23,6 +23,7 @@ jobs:
             libnftnl-dev \
             libsystemd-dev \
             nftables \
+            ipset \
             pkg-config \
             valgrind
 
@@ -35,6 +36,11 @@ jobs:
         run: |
           sudo nft add table ip crban_test
           sudo nft add set ip crban_test crban_addrs '{ type ipv4_addr; }'
+
+      - name: Precreate ipset test sets
+        run: |
+          sudo ipset create crban_test hash:ip family inet
+          sudo ipset create crban_test_timeout hash:ip family inet timeout 5
 
       - name: Lint
         run: make lint

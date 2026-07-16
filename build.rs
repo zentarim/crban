@@ -1,4 +1,4 @@
-//! Generate FFI bindings for nftables (libmnl/libnftnl) and journal (libsystemd).
+//! Generate FFI bindings for nftables, IPSET netlink (libmnl), and journal (libsystemd).
 
 use std::env;
 use std::path::PathBuf;
@@ -6,9 +6,11 @@ use std::path::PathBuf;
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-changed=src/nft/wrapper.h");
+    println!("cargo:rerun-if-changed=src/ipset/wrapper.h");
     println!("cargo:rerun-if-changed=src/journal/wrapper.h");
 
     generate_nft_bindings();
+    generate_ipset_bindings();
     generate_journal_bindings();
 }
 
@@ -26,6 +28,7 @@ fn generate_nft_bindings() {
         .allowlist_function("mnl_socket_.*")
         .allowlist_function("mnl_cb_run")
         .allowlist_function("mnl_nlmsg_.*")
+        .allowlist_function("mnl_attr_.*")
         .allowlist_function("nftnl_set_.*")
         .allowlist_function("nftnl_set_elem_.*")
         .allowlist_function("nftnl_nlmsg_build_hdr")
@@ -35,6 +38,8 @@ fn generate_nft_bindings() {
         .allowlist_var("MNL_SOCKET_AUTOPID")
         .allowlist_var("MNL_CB_.*")
         .allowlist_var("NLM_F_.*")
+        .allowlist_var("NLA_F_.*")
+        .allowlist_var("NFNETLINK_V0")
         .allowlist_var("NFPROTO_.*")
         .allowlist_var("NFT_MSG_.*")
         .allowlist_var("NFTNL_SET_.*")
@@ -42,6 +47,8 @@ fn generate_nft_bindings() {
         .allowlist_type("mnl_socket")
         .allowlist_type("mnl_nlmsg_batch")
         .allowlist_type("nlmsghdr")
+        .allowlist_type("nlattr")
+        .allowlist_type("nfgenmsg")
         .allowlist_type("nftnl_set")
         .allowlist_type("nftnl_set_elem")
         .allowlist_type("nftnl_set_attr")
@@ -76,6 +83,48 @@ fn generate_nft_bindings() {
     bindings
         .write_to_file(out_path.join("nft_bindings.rs"))
         .expect("Couldn't write nft bindings");
+}
+
+fn generate_ipset_bindings() {
+    // IPSET UAPI only — libmnl symbols come from nft bindings (shared NETLINK_NETFILTER stack).
+    let builder = bindgen::Builder::default()
+        .header("src/ipset/wrapper.h")
+        .parse_callbacks(Box::new(bindgen::CargoCallbacks::new()))
+        .default_enum_style(bindgen::EnumVariation::Consts)
+        .prepend_enum_name(false)
+        .allowlist_var("NFNL_SUBSYS_IPSET")
+        .allowlist_var("NFPROTO_.*")
+        // Element ops + LIST only (ADR-0001: do not create/destroy sets).
+        .allowlist_var("IPSET_PROTOCOL")
+        .allowlist_var("IPSET_MAXNAMELEN")
+        .allowlist_var("IPSET_CMD_LIST")
+        .allowlist_var("IPSET_CMD_ADD")
+        .allowlist_var("IPSET_CMD_DEL")
+        .allowlist_var("IPSET_ATTR_PROTOCOL")
+        .allowlist_var("IPSET_ATTR_SETNAME")
+        .allowlist_var("IPSET_ATTR_TYPENAME")
+        .allowlist_var("IPSET_ATTR_FAMILY")
+        .allowlist_var("IPSET_ATTR_DATA")
+        .allowlist_var("IPSET_ATTR_ADT")
+        .allowlist_var("IPSET_ATTR_IP")
+        .allowlist_var("IPSET_ATTR_TIMEOUT")
+        .allowlist_var("IPSET_ATTR_CADT_FLAGS")
+        .allowlist_var("IPSET_ATTR_IPADDR_IPV4")
+        .allowlist_var("IPSET_FLAG_WITH_COUNTERS")
+        .allowlist_var("IPSET_FLAG_WITH_SKBINFO")
+        .allowlist_var("IPSET_ERR_EXIST")
+        .allowlist_type("ipset_cmd")
+        .allowlist_type("ipset_errno")
+        .allowlist_type("ipset_cadt_flags");
+
+    let bindings = builder
+        .generate()
+        .expect("Unable to generate IPSET UAPI bindings");
+
+    let out_path = PathBuf::from(env::var("OUT_DIR").unwrap());
+    bindings
+        .write_to_file(out_path.join("ipset_bindings.rs"))
+        .expect("Couldn't write ipset bindings");
 }
 
 fn generate_journal_bindings() {

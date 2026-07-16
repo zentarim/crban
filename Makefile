@@ -31,10 +31,14 @@ ensure-cargo-valgrind:
 unit-test: ensure-cargo-valgrind
 	cargo valgrind test
 
+# Prefers precreated sets (see README Integration tests):
+#   nft: crban_test / crban_addrs
+#   ipset: crban_test (plain) and crban_test_timeout (timeout 5; name = ${CRBAN_TEST_IPSET}_timeout)
 test:
 	sudo env "PATH=$(PATH)" "HOME=$(HOME)" \
 		CRBAN_TEST_NFT_TABLE=crban_test \
 		CRBAN_TEST_NFT_SET=crban_addrs \
+		CRBAN_TEST_IPSET=crban_test \
 		CRBAN_TEST_JOURNAL_UNIT=systemd-journald.service \
 		cargo test --features integration
 

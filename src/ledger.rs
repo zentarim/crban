@@ -215,7 +215,7 @@ impl BanLedger {
         Ok(out)
     }
 
-    /// Upsert ban state after a successful nft Ban (final domain values).
+    /// Upsert ban state after a successful Ban Set Element add (final domain values).
     pub fn upsert_ban(
         &self,
         ipv4: u32,
@@ -241,7 +241,7 @@ impl BanLedger {
         Ok(())
     }
 
-    /// Record Unban History (`ban_clock = -now`) after a successful nft Unban.
+    /// Record Unban History (`ban_clock = -now`) after a successful Ban Set Element delete.
     /// Leaves `violations_count` unchanged.
     pub fn record_unban(&self, ipv4: u32, now: u64) -> Result<(), LedgerError> {
         let table = self.quoted_table();
