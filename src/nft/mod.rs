@@ -1,6 +1,6 @@
 //! Safe nftables set Element wrapper over libnftnl / libmnl (SPEC §7, ADR-0001/0004).
 
-mod ffi;
+pub(crate) mod ffi;
 
 use std::collections::HashSet;
 use std::ffi::{CString, c_void};
@@ -10,7 +10,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use libc::{EEXIST, ENOENT};
 
-use crate::workflow::{NftBackend, NftError};
+use crate::workflow::{BanSetBackend, BanSetError};
 
 /// Netlink receive / batch buffer size (upper bound of `MNL_SOCKET_BUFFER_SIZE`).
 const SOCKET_BUF_SIZE: usize = 8192;
@@ -21,34 +21,40 @@ const FAMILY: u16 = ffi::NFPROTO_IPV4 as u16;
 /// libmnl callback continue status (`MNL_CB_OK`).
 const MNL_CB_OK: i32 = 1;
 
-/// Live nftables backend: resolve set, add/delete IPv4 Elements.
-#[derive(Debug, Default)]
+/// Live nftables Nft Set backend: identity in constructor; `resolve` checks existence.
+#[derive(Debug)]
 pub struct NftTables {
-    table: Option<CString>,
-    set: Option<CString>,
+    table: CString,
+    set: CString,
+    resolved: bool,
 }
 
 impl NftTables {
-    /// Create an unresolved backend; call [`NftBackend::resolve_set`] before Element ops.
-    pub fn new() -> Self {
-        Self::default()
+    /// Build a backend for `table` / `set`. Call [`BanSetBackend::resolve`] before Element ops.
+    pub fn new(table: &str, set: &str) -> Result<Self, BanSetError> {
+        let table =
+            CString::new(table).map_err(|_| BanSetError("nft_table contains NUL".into()))?;
+        let set = CString::new(set).map_err(|_| BanSetError("nft_set contains NUL".into()))?;
+        Ok(Self {
+            table,
+            set,
+            resolved: false,
+        })
     }
 
-    fn require_target(&self) -> Result<(&CString, &CString), NftError> {
-        match (&self.table, &self.set) {
-            (Some(table), Some(set)) => Ok((table, set)),
-            _ => Err(NftError(
-                "nft set not resolved; call resolve_set first".into(),
-            )),
+    fn require_resolved(&self) -> Result<(&CString, &CString), BanSetError> {
+        if self.resolved {
+            Ok((&self.table, &self.set))
+        } else {
+            Err(BanSetError(
+                "nft set not resolved; call resolve first".into(),
+            ))
         }
     }
 }
 
-impl NftBackend for NftTables {
-    fn resolve_set(&mut self, table: &str, set: &str) -> Result<(), NftError> {
-        let table_c = CString::new(table).map_err(|_| NftError("nft_table contains NUL".into()))?;
-        let set_c = CString::new(set).map_err(|_| NftError("nft_set contains NUL".into()))?;
-
+impl BanSetBackend for NftTables {
+    fn resolve(&mut self) -> Result<(), BanSetError> {
         with_nl_socket(|nl, portid| {
             let mut buf = vec![0u8; SOCKET_BUF_SIZE];
             let seq = next_seq();
@@ -56,7 +62,7 @@ impl NftBackend for NftTables {
             // SAFETY: set object is allocated, configured, built into `buf`, then freed
             // before any further use of the pointer.
             unsafe {
-                let s = alloc_set(&table_c, &set_c)?;
+                let s = alloc_set(&self.table, &self.set)?;
                 let nlh = ffi::nftnl_nlmsg_build_hdr(
                     buf.as_mut_ptr().cast(),
                     ffi::NFT_MSG_GETSET as u16,
@@ -66,7 +72,7 @@ impl NftBackend for NftTables {
                 );
                 if nlh.is_null() {
                     ffi::nftnl_set_free(s);
-                    return Err(NftError("nftnl_nlmsg_build_hdr failed".into()));
+                    return Err(BanSetError("nftnl_nlmsg_build_hdr failed".into()));
                 }
                 ffi::nftnl_set_nlmsg_build_payload(nlh, s);
                 ffi::nftnl_set_free(s);
@@ -75,13 +81,12 @@ impl NftBackend for NftTables {
             }
         })?;
 
-        self.table = Some(table_c);
-        self.set = Some(set_c);
+        self.resolved = true;
         Ok(())
     }
 
-    fn add_element(&mut self, ipv4: u32) -> Result<(), NftError> {
-        let (table, set) = self.require_target()?;
+    fn add_element(&mut self, ipv4: u32) -> Result<(), BanSetError> {
+        let (table, set) = self.require_resolved()?;
         let table = table.clone();
         let set = set.clone();
         elem_op(
@@ -95,8 +100,8 @@ impl NftBackend for NftTables {
         )
     }
 
-    fn delete_element(&mut self, ipv4: u32) -> Result<(), NftError> {
-        let (table, set) = self.require_target()?;
+    fn delete_element(&mut self, ipv4: u32) -> Result<(), BanSetError> {
+        let (table, set) = self.require_resolved()?;
         let table = table.clone();
         let set = set.clone();
         elem_op(
@@ -110,8 +115,8 @@ impl NftBackend for NftTables {
         )
     }
 
-    fn list_elements(&mut self) -> Result<HashSet<u32>, NftError> {
-        let (table, set) = self.require_target()?;
+    fn list_elements(&mut self) -> Result<HashSet<u32>, BanSetError> {
+        let (table, set) = self.require_resolved()?;
         let table = table.clone();
         let set = set.clone();
         list_elements_dump(&table, &set)
@@ -123,7 +128,7 @@ pub fn ipv4_key_bytes(ipv4: u32) -> [u8; 4] {
     ipv4.to_be_bytes()
 }
 
-/// Map an `mnl_cb_run` status into [`NftError`], treating `idempotent_errno` as success.
+/// Map an `mnl_cb_run` status into [`BanSetError`], treating `idempotent_errno` as success.
 ///
 /// libmnl returns `MNL_CB_ERROR` (-1) on `NLMSG_ERROR` and stores the real code in
 /// `errno` (passed here as `os_errno`). Capture it immediately after `mnl_cb_run`.
@@ -132,7 +137,7 @@ pub fn map_mnl_status(
     status: i32,
     os_errno: i32,
     idempotent_errno: Option<i32>,
-) -> Result<(), NftError> {
+) -> Result<(), BanSetError> {
     if status >= 0 {
         return Ok(());
     }
@@ -140,7 +145,7 @@ pub fn map_mnl_status(
     if idempotent_errno == Some(errno) {
         return Ok(());
     }
-    Err(NftError(format!(
+    Err(BanSetError(format!(
         "{op}: {}",
         io::Error::from_raw_os_error(errno)
     )))
@@ -151,7 +156,7 @@ struct DumpCtx {
     err: Option<String>,
 }
 
-fn list_elements_dump(table: &CString, set: &CString) -> Result<HashSet<u32>, NftError> {
+fn list_elements_dump(table: &CString, set: &CString) -> Result<HashSet<u32>, BanSetError> {
     with_nl_socket(|nl, portid| {
         let mut buf = vec![0u8; SOCKET_BUF_SIZE];
         let seq = next_seq();
@@ -172,14 +177,14 @@ fn list_elements_dump(table: &CString, set: &CString) -> Result<HashSet<u32>, Nf
             );
             if nlh.is_null() {
                 ffi::nftnl_set_free(s);
-                return Err(NftError("nftnl_nlmsg_build_hdr failed".into()));
+                return Err(BanSetError("nftnl_nlmsg_build_hdr failed".into()));
             }
             ffi::nftnl_set_elems_nlmsg_build_payload(nlh, s);
             ffi::nftnl_set_free(s);
 
             let len = (*nlh).nlmsg_len as usize;
             if ffi::mnl_socket_sendto(nl, nlh.cast(), len) < 0 {
-                return Err(NftError(format!(
+                return Err(BanSetError(format!(
                     "list elements: sendto: {}",
                     io::Error::last_os_error()
                 )));
@@ -206,7 +211,7 @@ fn list_elements_dump(table: &CString, set: &CString) -> Result<HashSet<u32>, Nf
                 ret = ffi::mnl_socket_recvfrom(nl, buf.as_mut_ptr().cast(), buf.len());
             }
             if ret < 0 {
-                return Err(NftError(format!(
+                return Err(BanSetError(format!(
                     "list elements: recvfrom: {}",
                     io::Error::last_os_error()
                 )));
@@ -214,7 +219,7 @@ fn list_elements_dump(table: &CString, set: &CString) -> Result<HashSet<u32>, Nf
         }
 
         if let Some(err) = ctx.err {
-            return Err(NftError(err));
+            return Err(BanSetError(err));
         }
         Ok(ctx.ips)
     })
@@ -271,7 +276,7 @@ fn elem_op(
     flags: u16,
     op: &str,
     idempotent: Option<i32>,
-) -> Result<(), NftError> {
+) -> Result<(), BanSetError> {
     with_nl_socket(|nl, portid| {
         let mut buf = vec![0u8; SOCKET_BUF_SIZE];
         let mut seq = next_seq();
@@ -282,7 +287,7 @@ fn elem_op(
             let e = ffi::nftnl_set_elem_alloc();
             if e.is_null() {
                 ffi::nftnl_set_free(s);
-                return Err(NftError("nftnl_set_elem_alloc failed".into()));
+                return Err(BanSetError("nftnl_set_elem_alloc failed".into()));
             }
             let key = ipv4_key_bytes(ipv4);
             if ffi::nftnl_set_elem_set(
@@ -294,14 +299,14 @@ fn elem_op(
             {
                 ffi::nftnl_set_elem_free(e);
                 ffi::nftnl_set_free(s);
-                return Err(NftError("nftnl_set_elem_set KEY failed".into()));
+                return Err(BanSetError("nftnl_set_elem_set KEY failed".into()));
             }
             ffi::nftnl_set_elem_add(s, e);
 
             let batch = ffi::mnl_nlmsg_batch_start(buf.as_mut_ptr().cast(), buf.len());
             if batch.is_null() {
                 ffi::nftnl_set_free(s);
-                return Err(NftError("mnl_nlmsg_batch_start failed".into()));
+                return Err(BanSetError("mnl_nlmsg_batch_start failed".into()));
             }
 
             ffi::nftnl_batch_begin(ffi::mnl_nlmsg_batch_current(batch).cast(), seq);
@@ -309,7 +314,7 @@ fn elem_op(
             if !ffi::mnl_nlmsg_batch_next(batch) {
                 ffi::mnl_nlmsg_batch_stop(batch);
                 ffi::nftnl_set_free(s);
-                return Err(NftError("nft batch full after begin".into()));
+                return Err(BanSetError("nft batch full after begin".into()));
             }
 
             let nlh = ffi::nftnl_nlmsg_build_hdr(
@@ -323,19 +328,19 @@ fn elem_op(
             if nlh.is_null() {
                 ffi::mnl_nlmsg_batch_stop(batch);
                 ffi::nftnl_set_free(s);
-                return Err(NftError("nftnl_nlmsg_build_hdr failed".into()));
+                return Err(BanSetError("nftnl_nlmsg_build_hdr failed".into()));
             }
             ffi::nftnl_set_elems_nlmsg_build_payload(nlh, s);
             ffi::nftnl_set_free(s);
             if !ffi::mnl_nlmsg_batch_next(batch) {
                 ffi::mnl_nlmsg_batch_stop(batch);
-                return Err(NftError("nft batch full after setelem".into()));
+                return Err(BanSetError("nft batch full after setelem".into()));
             }
 
             ffi::nftnl_batch_end(ffi::mnl_nlmsg_batch_current(batch).cast(), seq);
             if !ffi::mnl_nlmsg_batch_next(batch) {
                 ffi::mnl_nlmsg_batch_stop(batch);
-                return Err(NftError("nft batch full after end".into()));
+                return Err(BanSetError("nft batch full after end".into()));
             }
 
             let head = ffi::mnl_nlmsg_batch_head(batch);
@@ -343,7 +348,7 @@ fn elem_op(
             if ffi::mnl_socket_sendto(nl, head, size) < 0 {
                 let err = io::Error::last_os_error();
                 ffi::mnl_nlmsg_batch_stop(batch);
-                return Err(NftError(format!("{op}: sendto: {err}")));
+                return Err(BanSetError(format!("{op}: sendto: {err}")));
             }
             ffi::mnl_nlmsg_batch_stop(batch);
 
@@ -353,15 +358,15 @@ fn elem_op(
     })
 }
 
-fn with_nl_socket<F, T>(f: F) -> Result<T, NftError>
+fn with_nl_socket<F, T>(f: F) -> Result<T, BanSetError>
 where
-    F: FnOnce(*mut ffi::mnl_socket, u32) -> Result<T, NftError>,
+    F: FnOnce(*mut ffi::mnl_socket, u32) -> Result<T, BanSetError>,
 {
     // SAFETY: open/bind/close follow libmnl socket lifecycle.
     unsafe {
         let nl = ffi::mnl_socket_open(ffi::NETLINK_NETFILTER as i32);
         if nl.is_null() {
-            return Err(NftError(format!(
+            return Err(BanSetError(format!(
                 "mnl_socket_open: {}",
                 io::Error::last_os_error()
             )));
@@ -369,7 +374,7 @@ where
         if ffi::mnl_socket_bind(nl, 0, ffi::MNL_SOCKET_AUTOPID as i32) < 0 {
             let err = io::Error::last_os_error();
             ffi::mnl_socket_close(nl);
-            return Err(NftError(format!("mnl_socket_bind: {err}")));
+            return Err(BanSetError(format!("mnl_socket_bind: {err}")));
         }
         let portid = ffi::mnl_socket_get_portid(nl);
         let result = f(nl, portid);
@@ -379,20 +384,20 @@ where
 }
 
 /// SAFETY: `table`/`set` must outlive the returned set until `nftnl_set_free`.
-unsafe fn alloc_set(table: &CString, set: &CString) -> Result<*mut ffi::nftnl_set, NftError> {
+unsafe fn alloc_set(table: &CString, set: &CString) -> Result<*mut ffi::nftnl_set, BanSetError> {
     unsafe {
         let s = ffi::nftnl_set_alloc();
         if s.is_null() {
-            return Err(NftError("nftnl_set_alloc failed".into()));
+            return Err(BanSetError("nftnl_set_alloc failed".into()));
         }
         ffi::nftnl_set_set_u32(s, ffi::NFTNL_SET_FAMILY as u16, u32::from(FAMILY));
         if ffi::nftnl_set_set_str(s, ffi::NFTNL_SET_TABLE as u16, table.as_ptr()) < 0 {
             ffi::nftnl_set_free(s);
-            return Err(NftError("nftnl_set_set_str TABLE failed".into()));
+            return Err(BanSetError("nftnl_set_set_str TABLE failed".into()));
         }
         if ffi::nftnl_set_set_str(s, ffi::NFTNL_SET_NAME as u16, set.as_ptr()) < 0 {
             ffi::nftnl_set_free(s);
-            return Err(NftError("nftnl_set_set_str NAME failed".into()));
+            return Err(BanSetError("nftnl_set_set_str NAME failed".into()));
         }
         Ok(s)
     }
@@ -406,11 +411,11 @@ unsafe fn send_and_ack(
     seq: u32,
     op: &str,
     idempotent: Option<i32>,
-) -> Result<(), NftError> {
+) -> Result<(), BanSetError> {
     unsafe {
         let len = (*nlh).nlmsg_len as usize;
         if ffi::mnl_socket_sendto(nl, nlh.cast(), len) < 0 {
-            return Err(NftError(format!(
+            return Err(BanSetError(format!(
                 "{op}: sendto: {}",
                 io::Error::last_os_error()
             )));
@@ -426,7 +431,7 @@ unsafe fn recv_until_done(
     seq: u32,
     op: &str,
     idempotent: Option<i32>,
-) -> Result<(), NftError> {
+) -> Result<(), BanSetError> {
     unsafe {
         let mut buf = vec![0u8; SOCKET_BUF_SIZE];
         let mut ret = ffi::mnl_socket_recvfrom(nl, buf.as_mut_ptr().cast(), buf.len());
@@ -446,7 +451,7 @@ unsafe fn recv_until_done(
             ret = ffi::mnl_socket_recvfrom(nl, buf.as_mut_ptr().cast(), buf.len());
         }
         if ret < 0 {
-            return Err(NftError(format!(
+            return Err(BanSetError(format!(
                 "{op}: recvfrom: {}",
                 io::Error::last_os_error()
             )));
@@ -504,23 +509,29 @@ mod tests {
 
     #[test]
     fn add_without_resolve_fails() {
-        let mut nft = NftTables::new();
+        let mut nft = NftTables::new("filter", "crban_ssh").unwrap();
         let err = nft.add_element(0x7f00_0001).unwrap_err();
         assert!(err.0.contains("not resolved"));
     }
 
     #[test]
     fn delete_without_resolve_fails() {
-        let mut nft = NftTables::new();
+        let mut nft = NftTables::new("filter", "crban_ssh").unwrap();
         let err = nft.delete_element(0x7f00_0001).unwrap_err();
         assert!(err.0.contains("not resolved"));
     }
 
     #[test]
     fn list_without_resolve_fails() {
-        let mut nft = NftTables::new();
+        let mut nft = NftTables::new("filter", "crban_ssh").unwrap();
         let err = nft.list_elements().unwrap_err();
         assert!(err.0.contains("not resolved"));
+    }
+
+    #[test]
+    fn new_rejects_nul_in_names() {
+        assert!(NftTables::new("fil\0ter", "set").is_err());
+        assert!(NftTables::new("filter", "se\0t").is_err());
     }
 }
 
@@ -551,10 +562,8 @@ mod integration {
 
     #[test]
     fn resolve_missing_set_fails() {
-        let mut nft = NftTables::new();
-        let err = nft
-            .resolve_set("crban_missing_table_zzz", "crban_missing_set_zzz")
-            .unwrap_err();
+        let mut nft = NftTables::new("crban_missing_table_zzz", "crban_missing_set_zzz").unwrap();
+        let err = nft.resolve().unwrap_err();
         assert!(!err.0.is_empty());
     }
 
@@ -567,8 +576,8 @@ mod integration {
             return;
         };
 
-        let mut nft = NftTables::new();
-        nft.resolve_set(&table, &set)
+        let mut nft = NftTables::new(&table, &set).expect("construct");
+        nft.resolve()
             .expect("resolve precreated set (need CAP_NET_ADMIN and existing set)");
 
         // TEST-NET-1 documentation address.

@@ -1,6 +1,6 @@
-.TH CRBAN 1 "2026-07-12" "crban 0.1.0" "User Commands"
+.TH CRBAN 1 "2026-07-17" "crban 0.1.0" "System Administration"
 .SH NAME
-crban \- ban runner for nftables sets from journal matches
+crban \- timer-driven IPv4 ban agent for nftables or ipset Ban Sets
 .SH SYNOPSIS
 .B crban
 .B \-\-command
@@ -9,113 +9,299 @@ crban \- ban runner for nftables sets from journal matches
 .I PATH
 .SH DESCRIPTION
 .B crban
-is a oneshot ban runner driven by a systemd timer.
-Each invocation processes exactly one Instance from a TOML config:
-it may Unban expired addresses, scan the systemd journal for IPv4 matches,
-Ban addresses that reach the threshold, persist state in a Ban Ledger (SQLite),
-and enforce bans as Elements in an existing nftables set
-.RI ( ip
-family).
+is a oneshot ban agent for Linux hosts that use
+.BR systemd (1) .
+It is intended to be started by a
+.BR systemd.timer (5)
+(or another scheduler), do one pass for a single
+.BR Instance ,
+and exit.
+It does not run as a long-lived daemon.
+.PP
+An Instance is defined by one TOML file
+.RB ( \-\-config ).
+Each run loads that file, takes a per-Instance exclusive non-blocking file lock,
+then executes the selected
+.B \-\-command
+(see
+.BR COMMANDS ).
+.PP
+For
+.B \-\-command exec
+(the usual timer path), crban:
+.IP \(bu 2
+Unbans expired Active Bans;
+.IP \(bu 2
+reads recent
+.B systemd
+journal MESSAGE lines for the configured unit;
+.IP \(bu 2
+counts IPv4 Occurrences matched by a configured regular expression;
+.IP \(bu 2
+Bans addresses that reach
+.IR max_occurrence_count ;
+.IP \(bu 2
+persists Violations and Ban Clock in a SQLite Ban Ledger;
+.IP \(bu 2
+enforces bans by adding or removing IPv4 Elements in an
+.B existing
+Ban Set.
+.PP
+The Ban Set is either an nftables set
+.RB ( firewall=nft )
+or an Ipset
+.RB ( firewall=ipset ).
+crban talks to both backends over netlink
+(libnftnl/libmnl for nftables; IPSET netlink via libmnl for Ipset).
+It never shells out to
+.BR nft (8)
+or
+.BR ipset (8)
+to mutate Elements.
 .PP
 crban does
 .B not
-create nftables tables, sets, chains, or rules.
-Those must exist before Ban or Sync can succeed.
+create Ban Sets, tables, chains, or drop/reject rules.
+The operator must create the Ban Set and any matching policy before
+.B exec
+or
+.B sync
+can succeed
+(see package examples under
+.IR /usr/share/doc/crban/examples/ ).
+.PP
+Limitations (by design):
+IPv4 only;
+one Instance per process;
+no persistent journal cursor;
+no arbitrary log-file backends.
 .SH OPTIONS
 .TP
 .BI \-\-command " COMMAND"
 Required.
-One of the commands listed below.
+One of
+.BR exec ,
+.BR sync ,
+.BR active ,
+or
+.BR history
+(see
+.BR COMMANDS ).
+There is no default.
 .TP
 .BI \-\-config " PATH"
 Required.
-Path to the Instance TOML config file.
+Path to the Instance TOML file
+(see
+.BR CONFIGURATION ).
 .TP
 .BR \-h ", " \-\-help
-Print help and exit.
+Print a short help message and exit.
 .SH COMMANDS
 .TP
 .B exec
-Ban/Unban oneshot (timer path).
-Unban expired Active Bans, read the journal over the configured window,
-count IPv4 Occurrences, Ban addresses that reach the threshold,
-and update the Ban Ledger and Nft Set.
-Writes no stdout on success.
+Primary timer command.
+Unban expired Active Bans, scan the journal window, Ban addresses that meet
+.IR max_occurrence_count ,
+and update the Ban Ledger and Ban Set.
+No stdout on success; diagnostics on stderr
+(see
+.BR LOGGING ).
 .TP
 .B sync
-Unban expired Active Bans, then ensure Nft Set Elements exist for currently
-banned rows.
-Does not read the journal.
-Useful after reboot or a flushed set
+Ledger-driven repair without reading the journal.
+Unban expired Active Bans, then ensure each currently banned address
+.RI ( ban_clock " > " now )
+has a Ban Set Element
+(idempotent add).
+Use after reboot or after the Ban Set was emptied
 (see
-.IR crban\-sync@.service ).
-Writes no stdout on success.
+.B crban\-sync@.service
+in the package examples).
+No stdout on success.
 .TP
 .B active
-List Active Bans from the Ban Ledger
-.RI ( ban_clock " > 0)"
-as a TSV table on stdout
-.RI ( IPv4 ,
+Write Active Bans
+.RI ( ban_clock " > 0)
+from the Ban Ledger as TSV on stdout.
+Columns:
+.IR IPv4 ,
 .IR Violations ,
 .IR "Unban at" ,
-.IR "Unban in" ).
+.IR "Unban in" .
 .B Unban in
-is seconds remaining until Ban Clock expiry (0 if already overdue).
-Verifies each row against the Nft Set; missing Elements produce warnings on
-stderr.
-Exit stays 0 if the read otherwise succeeded.
+is seconds until Ban Clock expiry
+(0 if overdue).
+Each listed address is checked against the Ban Set; missing Elements produce
+stderr warnings.
+Exit status remains 0 when the ledger/Ban Set read succeeds, even if warnings
+were emitted.
 .TP
 .B history
-List Unban History from the Ban Ledger
-.RI ( ban_clock " < 0)"
-as a TSV table on stdout.
-Does not open nftables.
+Write Unban History
+.RI ( ban_clock " < 0)
+from the Ban Ledger as TSV on stdout.
+Columns:
+.IR IPv4 ,
+.IR Violations ,
+.IR "Unbanned at" .
+Does not open the Ban Set.
 .PP
-All commands take the same per\-Instance exclusive non\-blocking file lock.
+All commands use the same per-Instance exclusive non-blocking lock.
+A second run for the same Instance fails immediately rather than wait.
 .B exec
 and
 .B sync
-bootstrap a missing Ban Ledger;
+create the Ban Ledger database and Instance table if missing.
 .B active
 and
 .B history
-do not.
+require an existing ledger and fail if it is absent.
+.SH CONFIGURATION
+One TOML file describes one Instance.
+Exactly one Ban Set backend is selected by
+.IR firewall ;
+the other backend's keys must be absent.
+Mixing them is a config error at load time
+(not ignored, not overridden):
+.IP \(bu 2
+.BR firewall=nft :
+require
+.I nft_table
+and
+.IR nft_set ;
+.I ipset
+must not appear.
+.IP \(bu 2
+.BR firewall=ipset :
+require
+.IR ipset ;
+.I nft_table
+and
+.I nft_set
+must not appear.
+.PP
+.SS Common fields
+.TP
+.I instance_name
+Instance identity and Ban Ledger SQLite table name.
+Must match
+.B ^[A\-Za\-z_][A\-Za\-z0\-9_]*$
+and be at most 64 characters.
+.TP
+.I firewall
+Required.
+Ban Set realization:
+.B nft
+or
+.BR ipset .
+.TP
+.IR nft_table " / " nft_set
+Required when
+.BR firewall=nft .
+nftables table and set names in the
+.B ip
+family
+(family is fixed; not configurable).
+Must be omitted when
+.BR firewall=ipset .
+.TP
+.I ipset
+Required when
+.BR firewall=ipset .
+Name of an existing Ipset.
+At
+.B resolve
+the set must be
+.B hash:ip
+with
+.B family inet
+and must not enable
+.BR timeout ,
+.BR counters ,
+or
+.BR skbinfo .
+Must be omitted when
+.BR firewall=nft .
+.TP
+.I journal_unit
+systemd unit name used to filter journal entries
+(match equivalent to
+.BR _SYSTEMD_UNIT= ).
+.TP
+.I journal_window_secs
+Lookback ending at run start, in seconds
+(>= 1).
+Occurrence counters are in-memory for the run only; there is no persistent
+journal cursor.
+.TP
+.I max_occurrence_count
+Ban when the in-window Occurrence count for an address is
+.B >=
+this value
+(>= 1).
+.TP
+.IR ban_time_secs " / " ban_time_factor " / " ban_time_max_secs
+Ban Duration base (seconds, >= 1), exponential factor (>= 1.0), and optional
+cap (seconds, >= 1 when set).
+Duration is
+.IR ban_time_secs " \(mu " ban_time_factor^violations_count ,
+optionally capped by
+.IR ban_time_max_secs .
+.TP
+.I regexp
+Regular expression applied to each journal MESSAGE.
+Must define the named capture group
+.BR ipv4 .
+Invalid or missing captures are skipped; one MESSAGE may yield multiple
+Occurrences.
+.TP
+.I sqlite_path
+Path to the Ban Ledger SQLite database file.
+.PP
+.SS Examples shipped with the package
+.IP \(bu 2
+.IR /usr/share/doc/crban/examples/ssh\-nft.toml
+paired with
+.IR ssh.nft
+.IP \(bu 2
+.IR /usr/share/doc/crban/examples/ssh\-ipset.toml
+paired with
+.IR ssh.iptables
+.PP
+The Debian package also installs the nft example as the conffile
+.IR /etc/crban/ssh.toml
+(copy or replace for Ipset Instances).
 .SH ENVIRONMENT
 .TP
 .B RUST_LOG
 Log filter for
-.IR env_logger
+.I env_logger
 (see
 .BR LOGGING ).
 When unset, the default filter is
 .BR warn .
-A bare level enables that level and above for all modules:
+A bare level selects that level and above:
 .BR error ,
 .BR warn ,
 .BR info ,
 .BR debug ,
 .BR trace .
-Directive form allows per\-module filters, for example
+Directive form allows per-module filters, for example
 .B RUST_LOG=crban=info
 or
 .BR RUST_LOG=warn,crban=info .
-Set
-.B RUST_LOG=info
-(or finer) for Ban/Unban/Sync summaries and routine run detail.
 .TP
 .B RUST_LOG_STYLE
-Whether
-.I env_logger
-emits ANSI styling (colors/bold) on stderr.
-Values:
+ANSI styling on stderr:
 .BR never
 (default),
 .BR auto
-(style when stderr is a TTY),
+(when stderr is a TTY), or
 .BR always .
-Default is
+Default
 .B never
-so journald capture stays free of escape sequences.
+avoids escape sequences when stderr is captured by journald.
 .TP
 .B DATE_FORMAT
 Optional
@@ -127,20 +313,19 @@ in
 .B active
 and
 .B history
-TSV output.
+output.
 Does not affect
-.BR "Unban in"
-(always decimal seconds remaining).
-Rendered in UTC.
-When unset, timestamp cells are Unix seconds (decimal).
-An empty, non\-UTF\-8, or invalid pattern causes a non\-zero exit.
+.B Unban in
+(always decimal seconds).
+Times are rendered in UTC.
+When unset, those cells are Unix seconds.
+An empty, non-UTF-8, or invalid pattern causes a non-zero exit.
 Example:
 .BR DATE_FORMAT='%Y\-%m\-%dT%H:%M:%SZ' .
 .SH LOGGING
 All log output goes to
-.B stderr
-only.
-stdout is reserved for machine\-readable
+.BR stderr .
+stdout is reserved for machine-readable
 .B active
 /
 .B history
@@ -148,108 +333,163 @@ TSV.
 .B exec
 and
 .B sync
-produce no stdout on success.
+write no stdout on success.
 .PP
-Logging uses
-.IR env_logger ,
-controlled by
-.B RUST_LOG
-and
-.B RUST_LOG_STYLE
-(see
-.BR ENVIRONMENT ).
-Each line is
+Each log line begins with
 .BI LEVEL :
-followed by the message.
-Default filter is
-.B warn
-when
-.B RUST_LOG
-is unset.
+followed by the message
+(for example
+.BR INFO: ,
+.BR WARN: ,
+.BR ERROR: ).
 At
 .B info
 and above,
 .B exec
 and
 .B sync
-log each Unban
-.RI ( instance= ,
-.IR ipv4= ,
-.IR unbanned_at= );
+emit per-address Unban lines and a run summary;
 .B exec
-also logs each Ban
-.RI ( instance= ,
-.IR ipv4= ,
-.IR violations_count= ,
-.IR ban_clock= ,
-.IR duration_secs= )
-and a run summary with
-.I unbanned=
-and
-.IR banned= ;
-.B sync
-reports
-.I unbanned=
-and
-.IR ensured= .
-Errors are logged before a non\-zero exit.
-.PP
-Examples:
-.PP
-.nf
-.RS
-sudo env RUST_LOG=info crban \-\-command exec \-\-config /etc/crban/ssh.toml
-sudo env RUST_LOG=info crban \-\-command sync \-\-config /etc/crban/ssh.toml
-sudo env RUST_LOG=info RUST_LOG_STYLE=always \\
-  crban \-\-command sync \-\-config /etc/crban/ssh.toml
-.RE
-.fi
+also emits per-address Ban lines.
+Drift warnings from
+.B active
+(missing Ban Set Elements) are logged on stderr.
+Errors are logged before a non-zero exit.
 .SH EXIT STATUS
 .TP
 .B 0
-Success (including “nothing banned/unbanned”).
+Success, including runs that banned or unbanned nothing.
 .TP
 .B non\-zero
-Config/parse error, lock failure, missing Nft Set, nftables error,
-Ban Ledger error, or invalid
+Configuration or parse error, lock contention, missing Ban Ledger
+.RB ( active
+/
+.BR history ),
+missing or invalid Ban Set, Ban Set backend failure, Ban Ledger failure, or
+invalid
 .BR DATE_FORMAT .
 .SH FILES
 .TP
-.I /etc/crban/*.toml
-Instance configs (example:
+.I /etc/crban/%i.toml
+Typical Instance configuration path for packaged unit templates
+.RB ( %i
+is the systemd instance name, e.g.
+.IR ssh
+\(->
 .IR /etc/crban/ssh.toml ).
 .TP
+.I /etc/crban/ssh.toml
+Example Instance conffile installed by the package
+(from
+.IR examples/ssh\-nft.toml ).
+.TP
 .I /var/lib/crban/
-Default Ban Ledger directory and per\-Instance lock files
-.RI ( crban\- <instance_name> .lock
-next to
-.IR sqlite_path ).
+Default
+.B StateDirectory
+for packaged units.
+The Ban Ledger path is chosen by
+.I sqlite_path
+in the Instance config
+(example value:
+.IR /var/lib/crban/crban.db ).
+The per-Instance lock file is
+.BI crban\- instance_name .lock
+beside
+.IR sqlite_path
+(for example
+.IR /var/lib/crban/crban\-ssh.lock ).
+.TP
+.I /lib/systemd/system/crban@.service
+.TQ
+.I /lib/systemd/system/crban@.timer
+.TQ
+.I /lib/systemd/system/crban\-sync@.service
+Packaged systemd templates
+(also under
+.IR /usr/share/doc/crban/examples/systemd/ ).
+.TP
+.I /usr/share/doc/crban/examples/
+Sample Instance configs and operator-owned firewall snippets
+.RI ( ssh\-nft.toml ,
+.IR ssh.nft ,
+.IR ssh\-ipset.toml ,
+.IR ssh.iptables ).
+.SH NOTES
+Ban and Unban update the Ban Set before the Ban Ledger.
+Element add and delete are idempotent
+(already present / already absent succeed)
+so a later
+.B sync
+or
+.B exec
+can reconcile drift after a partial failure.
+.PP
+Privileges typically required:
+.IP \(bu 2
+.B CAP_NET_ADMIN
+(or root) for Ban Set netlink on
+.BR exec ,
+.BR sync ,
+and
+.BR active ;
+.IP \(bu 2
+permission to read the system journal for
+.BR exec ;
+.IP \(bu 2
+a writable directory for
+.I sqlite_path
+on
+.B exec
+/
+.B sync
+(and for the lock file on all commands).
+.PP
+.B history
+needs only the Ban Ledger and lock.
+.PP
+Shipped
+.B crban@.service
+and
+.B crban\-sync@.service
+do not hard-depend on
+.BR nftables.service .
+Add an
+.B After=
+drop-in for whatever brings up your Ban Set
+(nftables, ipset restore, netfilter-persistent, and so on).
 .SH EXAMPLES
 .nf
 .RS
-# Timer oneshot
+# Timer oneshot (nft or ipset Instance, depending on config)
 sudo crban \-\-command exec \-\-config /etc/crban/ssh.toml
 
-# Verbose Ban/Unban summary
+# Verbose Ban/Unban/Sync lines on stderr
 sudo env RUST_LOG=info crban \-\-command exec \-\-config /etc/crban/ssh.toml
+sudo env RUST_LOG=info crban \-\-command sync \-\-config /etc/crban/ssh.toml
 
-# Repair Elements after reboot
+# Restore Elements after reboot (pair with crban-sync@.service)
 sudo crban \-\-command sync \-\-config /etc/crban/ssh.toml
 
-# Active Bans (TSV on stdout)
+# Active Bans as TSV on stdout
 sudo crban \-\-command active \-\-config /etc/crban/ssh.toml
 
-# Formatted times in UTC
+# Unban History as TSV on stdout
+sudo crban \-\-command history \-\-config /etc/crban/ssh.toml
+
+# Format Unban-at / Unbanned-at timestamps in UTC
 sudo env DATE_FORMAT='%Y\-%m\-%dT%H:%M:%SZ' \\
   crban \-\-command active \-\-config /etc/crban/ssh.toml
 .RE
 .fi
 .SH SEE ALSO
 .BR nft (8),
+.BR ipset (8),
 .BR journalctl (1),
-.BR systemd.timer (5)
+.BR systemd.timer (5),
+.BR systemd.service (5),
+.BR systemd.exec (5)
 .PP
-Package examples and systemd templates:
-.IR /usr/share/doc/crban/examples/ .
+Package documentation and examples:
+.IR /usr/share/doc/crban/ .
 .SH AUTHOR
 Konstantin Nigmatullin <rangolit@gmail.com>

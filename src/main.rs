@@ -12,7 +12,7 @@ use crban::{Command, run_command};
 #[derive(Debug, Parser)]
 #[command(
     name = "crban",
-    about = "Ban runner for nftables sets from journal matches"
+    about = "Ban runner for Ban Sets (nftables or ipset) from journal matches"
 )]
 struct Cli {
     /// Command to run (`exec`, `sync`, `active`, or `history`)

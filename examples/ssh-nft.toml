@@ -1,8 +1,9 @@
-# Example Instance config for ssh (SPEC §4).
-# Adjust paths, set names, and regexp for your host before use.
+# Example Instance config for ssh with nft (SPEC §4).
+# Pair with examples/ssh.nft. Adjust paths, set names, and regexp for your host.
 # journal_unit matches modern distros (OpenSSH as ssh.service).
 
 instance_name = "ssh"
+firewall = "nft"
 nft_table = "filter"
 nft_set = "crban_ssh"
 journal_unit = "ssh.service"
