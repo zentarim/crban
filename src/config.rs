@@ -322,6 +322,25 @@ sqlite_path = "/var/lib/crban/ssh.db"
     }
 
     #[test]
+    fn shipped_ssh_examples_parse_and_match_failed_password() {
+        let nft = include_str!("../examples/ssh-nft.toml");
+        let ipset = include_str!("../examples/ssh-ipset.toml");
+        let cfg = Config::parse(nft).expect("ssh-nft.toml");
+        Config::parse(ipset).expect("ssh-ipset.toml");
+        let line = "Failed password for root from 176.53.159.197 port 1758 ssh2";
+        let caps = cfg.regexp.captures(line).expect("Failed password line");
+        assert_eq!(&caps["ipv4"], "176.53.159.197");
+        assert!(
+            cfg.regexp
+                .captures(
+                    "pam_unix(sshd:auth): authentication failure; logname= uid=0 euid=0 tty=ssh ruser= rhost=45.148.10.157  user=root"
+                )
+                .is_none(),
+            "PAM authentication failure lines must not match"
+        );
+    }
+
+    #[test]
     fn parse_without_optional_cap() {
         let mut text = valid_toml();
         text = text.replace("ban_time_max_secs = 86400\n", "");
