@@ -2,7 +2,7 @@
 
 Specification for implementers. Domain language lives in [`CONTEXT.md`](../CONTEXT.md). Architecture decisions live in [`docs/adr/`](./adr/).
 
-crban is a simple Rust one-shot binary (a highly simplified fail2ban analogue) driven by a systemd timer. Each run: Unban expired addresses, scan recent systemd journal messages for one Instance, count IPv4 Occurrences, Ban addresses that reach the threshold, persist state in SQLite, enforce via nftables set elements.
+crban is a simple Rust one-shot binary (a highly simplified fail2ban analogue) driven by a systemd timer. Each run: Unban expired addresses, scan recent systemd journal messages for one Instance, count IPv4 Occurrences, Ban addresses that reach the threshold, persist state in SQLite, enforce via Ban Set Elements (Nft Set or Ipset).
 
 ---
 
@@ -13,19 +13,20 @@ crban is a simple Rust one-shot binary (a highly simplified fail2ban analogue) d
 - One binary invocation processes exactly one Instance from one TOML config.
 - Read journal messages for a configured unit over a lookback Journal Window.
 - Match messages with a configured regexp; capture IPv4 via named group `ipv4`.
-- Ban by adding an Element to an existing nftables set (`ip` family).
+- Ban by adding an Element to an existing Ban Set (Nft Set via nftables, or Ipset).
 - Track Violations and Ban Duration in a Ban Ledger (SQLite).
 - Unban when Ban Clock (`ban_clock`) has passed (`0 < ban_clock <= now`).
 
 ### Non-goals (v1)
 
-- Creating nftables tables, sets, chains, or rules (see ADR-0001).
+- Creating Ban Sets, tables, chains, or drop/reject rules (see ADR-0001, ADR-0010).
 - IPv6.
 - Multiple Instances per config file or per process.
 - Persistent journal cursor / exactly-once line processing.
 - Free-form ban-duration expression language.
-- Classic iptables / ipset backends.
 - A long-running daemon (timer + oneshot only).
+- Cargo feature-gated Ban Set backends (both FFI stacks always linked — ADR-0010).
+- Shelling out to the `ipset` CLI (IPSET netlink via libmnl — ADR-0010).
 
 ---
 
@@ -41,7 +42,7 @@ crban is a simple Rust one-shot binary (a highly simplified fail2ban analogue) d
 | Code | Meaning |
 |------|---------|
 | `0` | Success (including “nothing banned/unbanned”) |
-| non-zero | Config/parse error, lock failure, missing Nft Set, nftables error, or Ban Ledger error |
+| non-zero | Config/parse error, lock failure, missing/invalid Ban Set, Ban Set backend error, or Ban Ledger error |
 
 ### Logging
 
@@ -60,13 +61,13 @@ crban --command <exec|sync|active|history> --config <path.toml>
 - `--command` is required (no default). Values:
   - `exec` — Ban/Unban oneshot (timer path).
   - `sync` — Unban expired Active Bans, then ensure Elements for currently banned rows (ADR-0007, ADR-0008). No journal read.
-  - `active` — list Active Bans from the Ban Ledger; verify Elements in the Nft Set (ADR-0006).
+  - `active` — list Active Bans from the Ban Ledger; verify Elements in the Ban Set (ADR-0006).
   - `history` — list Unban History from the Ban Ledger only.
 - `--config` is required.
 - `active` / `history` write a TSV table to **stdout** (header + rows). Logs and drift warnings go to **stderr**.
 - Time cells are Unix seconds by default. If `DATE_FORMAT` is set, it is a `strftime` pattern rendered in **UTC** (invalid pattern → non-zero exit).
-- Read commands take the same per-Instance exclusive non-blocking lock as `exec` / `sync`, do not bootstrap a missing Ban Ledger, and fail if the Nft Set cannot be listed (`active` only).
-- `sync` uses the same lock and Ban Ledger bootstrap as `exec`; fail-fast on nft/ledger errors; stderr `info` reports `unbanned=` and `ensured=`.
+- Read commands take the same per-Instance exclusive non-blocking lock as `exec` / `sync`, do not bootstrap a missing Ban Ledger, and fail if the Ban Set cannot be listed (`active` only).
+- `sync` uses the same lock and Ban Ledger bootstrap as `exec`; fail-fast on Ban Set/ledger errors; stderr `info` reports `unbanned=` and `ensured=`.
 
 ---
 
@@ -77,8 +78,10 @@ One file = one Instance. Suggested field names:
 | Field | Type | Required | Description |
 |-------|------|----------|-------------|
 | `instance_name` | string | yes | Instance identity; also Ban Ledger table name. Must match `^[A-Za-z_][A-Za-z0-9_]*$` and be at most 64 characters. |
-| `nft_table` | string | yes | nftables table name (`ip` family is hardcoded) |
-| `nft_set` | string | yes | nftables set name within that table |
+| `firewall` | string | yes | Ban Set realization: `"nft"` or `"ipset"`. |
+| `nft_table` | string | when `firewall = "nft"` | nftables table name (`ip` family is hardcoded). **Rejected** if `firewall = "ipset"`. |
+| `nft_set` | string | when `firewall = "nft"` | nftables set name within that table. **Rejected** if `firewall = "ipset"`. |
+| `ipset` | string | when `firewall = "ipset"` | Ipset Ban Set name. **Rejected** if `firewall = "nft"`. |
 | `journal_unit` | string | yes | systemd unit name to filter journal entries |
 | `journal_window_secs` | u64 | yes | Journal Window lookback length in seconds; must be ≥ 1 |
 | `max_occurrence_count` | u64 | yes | Ban when in-window Occurrence count `>=` this value; must be ≥ 1 |
@@ -88,17 +91,42 @@ One file = one Instance. Suggested field names:
 | `regexp` | string | yes | Regex with named capture group `ipv4` |
 | `sqlite_path` | string | yes | Path to Ban Ledger database file |
 
+### Strict mutual exclusion (ADR-0010)
+
+- `firewall` is required: `"nft"` or `"ipset"` (no default; missing key is a load error).
+- `firewall = "nft"`: require non-empty `nft_table` and `nft_set`; reject a present `ipset` key.
+- `firewall = "ipset"`: require non-empty `ipset`; reject `nft_table` and/or `nft_set` if present.
+- Fail at load with a clear message; do not silently ignore unused keys.
+
 ### Hardcoded / omitted
 
 - **nft family**: always `ip` (IPv4). Not configurable.
-- **Match rule description**: omitted (operator’s nftables ruleset owns policy).
+- **Ipset constraints**: only plain `hash:ip` / `family inet` **without timeout** (Ban Clock owns expiry). Wrong type/family or timeout-enabled → fail at resolve.
+- **Match rule description**: omitted (operator’s nftables or iptables ruleset owns policy).
 
-### Example
+### Example (nft)
 
 ```toml
 instance_name = "ssh"
+firewall = "nft"
 nft_table = "filter"
 nft_set = "crban_ssh"
+journal_unit = "ssh.service"
+journal_window_secs = 600
+max_occurrence_count = 5
+ban_time_secs = 3600
+ban_time_factor = 2.0
+ban_time_max_secs = 86400
+regexp = 'authentication failure; .* rhost=(?<ipv4>\\d+\\.\\d+\\.\\d+\\.\\d+)'
+sqlite_path = "/var/lib/crban/crban.db"
+```
+
+### Example (ipset)
+
+```toml
+instance_name = "ssh"
+firewall = "ipset"
+ipset = "crban_ssh"
 journal_unit = "ssh.service"
 journal_window_secs = 600
 max_occurrence_count = 5
@@ -158,16 +186,29 @@ CREATE INDEX IF NOT EXISTS "idx_<instance_name>_ban_clock"
 
 ---
 
-## 7. Nftables
+## 7. Ban Set backends
+
+Both backends are always compiled and linked (ADR-0010). Workflow talks only to a shared Ban Set trait: `resolve`, `add_element`, `delete_element`, `list_elements`. Ban Set identity is held in the backend constructed from config (not passed on each call).
+
+### 7.1 Nft Set (`firewall = "nft"`)
 
 - Access via **libnftnl** (FFI).
 - Family: **`ip`** (hardcoded).
 - Target: set `nft_table` / `nft_set`.
-- Operations: add Element (Ban), delete Element (Unban).
 - Set must already exist; if missing → fail non-zero (ADR-0001).
-- crban does not create tables, sets, chains, or verdict rules.
-- **Ban add is idempotent:** if the IPv4 Element is already in the Nft Set, treat that as success and continue to the Ban Ledger write (ADR-0004 drift tolerance). Do not use exclusive-create failure for “already present.”
-- **Unban delete is idempotent:** if the IPv4 Element is already absent from the Nft Set, treat that as success and continue to write Unban History (`ban_clock = -now`) in the Ban Ledger (ADR-0004).
+
+### 7.2 Ipset (`firewall = "ipset"`)
+
+- Access via **libmnl** + **IPSET netlink** (FFI), mirroring the nft stack’s access model (in-memory LIST dump; no temp files / print path).
+- Target: named set `ipset`.
+- At `resolve`: set must exist; type must be `hash:ip`; family must be `inet`; **timeout, counters, and skbinfo must not be enabled**. Otherwise fail non-zero with a clear error.
+- crban does not create or destroy Ipsets.
+
+### 7.3 Common Element semantics
+
+- crban does not create tables, sets, chains, or verdict/match rules.
+- **Ban add is idempotent:** if the IPv4 Element is already in the Ban Set, treat that as success and continue to the Ban Ledger write (ADR-0004 drift tolerance).
+- **Unban delete is idempotent:** if the IPv4 Element is already absent from the Ban Set, treat that as success and continue to write Unban History (`ban_clock = -now`) in the Ban Ledger (ADR-0004).
 
 ---
 
@@ -209,20 +250,20 @@ Let `now` be Unix seconds at process start.
 
 ### 10.1 Startup
 
-1. Parse CLI; load and validate TOML (`journal_window_secs`, `max_occurrence_count`, and `ban_time_secs` each ≥ 1; `ban_time_factor` ≥ 1.0; if `ban_time_max_secs` is set, it is ≥ 1).
+1. Parse CLI; load and validate TOML (`journal_window_secs`, `max_occurrence_count`, and `ban_time_secs` each ≥ 1; `ban_time_factor` ≥ 1.0; if `ban_time_max_secs` is set, it is ≥ 1; Ban Set keys per §4 mutual exclusion).
 2. Validate `instance_name` (`^[A-Za-z_][A-Za-z0-9_]*$`, length ≤ 64); compile regexp; ensure named group `ipv4` exists.
 3. Acquire **per-Instance file lock** at `{dir(sqlite_path)}/crban-<instance_name>.lock` (exclusive, non-blocking). If the lock is held or cannot be created → exit non-zero.
 4. Open Ban Ledger; `CREATE TABLE IF NOT EXISTS` / indexes.
-5. Resolve Nft Set (`ip` / `nft_table` / `nft_set`); fail if missing.
+5. Resolve Ban Set from config; fail if missing or invalid (ADR-0001, ADR-0010).
 
 ### 10.2 Unban pass (first — ADR-0002)
 
 For each ledger row with `0 < ban_clock <= now`:
 
-1. Remove Element from Nft Set (ADR-0004: nft first).
+1. Remove Element from Ban Set (ADR-0004: Ban Set first).
 2. Set `ban_clock = -now` (Unban History) in Ban Ledger.
-3. On nft failure: do not update ledger; fail the run.
-4. On ledger failure after nft success: fail the run (drift possible; next run must tolerate).
+3. On Ban Set failure: do not update ledger; fail the run.
+4. On ledger failure after Ban Set success: fail the run (drift possible; next run must tolerate).
 
 ### 10.3 Journal scan / Ban pass
 
@@ -240,18 +281,18 @@ For each journal MESSAGE in the Journal Window (oldest→newest or any order; co
    - Load ledger row (if any). If `ban_clock > now` → already banned → skip Ban (do not bump violations / refresh Ban Clock).
    - Else perform **Ban**:
      1. Compute new `violations_count` and positive `ban_clock` (Ban Duration).
-     2. Add Element to Nft Set (nft first).
+     2. Add Element to Ban Set (Ban Set first).
      3. Upsert Ban Ledger.
      4. Insert `ip` into `banned_this_run`.
      5. On failure: same rules as ADR-0004.
 
 ### 10.4 Sync workflow (`--command sync` — ADR-0008)
 
-Same startup as §10.1 (lock, bootstrap Ban Ledger, resolve Nft Set). Then:
+Same startup as §10.1 (lock, bootstrap Ban Ledger, resolve Ban Set). Then:
 
 1. **Unban pass** — identical to §10.2.
-2. **Ensure pass** — for each Ban Ledger row with `ban_clock > now`, idempotently add the Element to the Nft Set. Do **not** change Ban Clock or `violations_count`. Already-present Element → success. Elements in the Nft Set with no currently banned row are left alone.
-3. Fail-fast on the first nft/ledger error (no best-effort continue).
+2. **Ensure pass** — for each Ban Ledger row with `ban_clock > now`, idempotently add the Element to the Ban Set. Do **not** change Ban Clock or `violations_count`. Already-present Element → success. Elements in the Ban Set with no currently banned row are left alone.
+3. Fail-fast on the first Ban Set/ledger error (no best-effort continue).
 4. `exec` does **not** run the ensure pass (ADR-0007).
 
 ### 10.5 Shutdown
@@ -264,11 +305,11 @@ Release lock; exit `0` if all steps succeeded.
 
 | Step | Order | On failure |
 |------|-------|------------|
-| Ban | nft add → ledger upsert | nft fail → no ledger write; **already-present Element → success**; ledger fail after nft → exit non-zero |
-| Unban | nft delete → ledger `ban_clock = -now` | nft fail → no ledger write; **already-absent Element → success**; ledger fail after nft → exit non-zero |
-| Sync ensure | nft add only | nft fail → exit non-zero; **already-present Element → success**; Ban Ledger unchanged |
+| Ban | Ban Set add → ledger upsert | Ban Set fail → no ledger write; **already-present Element → success**; ledger fail after Ban Set → exit non-zero |
+| Unban | Ban Set delete → ledger `ban_clock = -now` | Ban Set fail → no ledger write; **already-absent Element → success**; ledger fail after Ban Set → exit non-zero |
+| Sync ensure | Ban Set add only | Ban Set fail → exit non-zero; **already-present Element → success**; Ban Ledger unchanged |
 
-- No two-phase commit across nftables and SQLite.
+- No two-phase commit across Ban Set and SQLite.
 - File lock prevents interleaved Ban/Unban/Sync on the same Instance.
 
 ---
@@ -279,7 +320,8 @@ Release lock; exit `0` if all steps succeeded.
 |---------|--------|
 | Language | Rust |
 | Ban Ledger | `rusqlite` `0.40.1` with `bundled` |
-| nftables | `libnftnl` via FFI |
+| Nft Set | `libnftnl` via FFI |
+| Ipset | `libmnl` (IPSET netlink) via FFI |
 | journal | `libsystemd` via FFI |
 | Config | TOML |
 | Scheduling | systemd timer + oneshot service |
@@ -291,10 +333,11 @@ Release lock; exit `0` if all steps succeeded.
 
 Before crban can Ban effectively, the operator must provide (outside this binary):
 
-1. An `ip` family nftables table and set named in config.
-2. A chain/rule that drops/rejects traffic matching that set.
-3. systemd unit + timer invoking `crban --command exec --config ...` with sufficient privileges (e.g. CAP_NET_ADMIN / root as required for nft and journal). Optional boot Sync oneshot (`crban-sync@.service`) after nftables and before the timer `exec` (ADR-0008).
-4. Writable path for `sqlite_path` and the Instance lock file.
+1. A Ban Set named in config:
+   - **nft:** an `ip` family nftables table and set, plus a chain/rule that drops/rejects traffic matching that set.
+   - **ipset:** a plain `hash:ip family inet` Ipset **without timeout/counters/skbinfo**, plus an iptables (or equivalent) rule that matches that set for drop/reject.
+2. systemd unit + timer invoking `crban --command exec --config ...` with sufficient privileges (e.g. CAP_NET_ADMIN / root as required for Ban Set backends and journal). Optional boot Sync oneshot (`crban-sync@.service`) before the timer `exec` (ADR-0008). Shipped `crban@.service` / `crban-sync@.service` do not hard-depend on `nftables.service`; operators should add `After=` for their own Ban Set bring-up (nftables, ipset, netfilter-persistent, etc.).
+3. Writable path for `sqlite_path` and the Instance lock file.
 
 ---
 
@@ -302,11 +345,13 @@ Before crban can Ban effectively, the operator must provide (outside this binary
 
 | ADR | Summary |
 |-----|---------|
-| [0001](./adr/0001-crban-does-not-create-nftables-objects.md) | Do not create nftables objects |
+| [0001](./adr/0001-crban-does-not-create-nftables-objects.md) | Do not create Ban Set or firewall policy objects |
 | [0002](./adr/0002-unban-before-ban.md) | Unban expired before Ban pass |
 | [0003](./adr/0003-crban-owns-ban-ledger.md) | crban owns Ban Ledger; bundled SQLite; INTEGER is i64 at the boundary; Ban Clock is domain `i64` |
-| [0004](./adr/0004-nft-first-then-ledger.md) | nft first, then ledger; per-Instance lock; idempotent Ban add and Unban delete |
+| [0004](./adr/0004-nft-first-then-ledger.md) | Ban Set first, then ledger; per-Instance lock; idempotent Ban add and Unban delete |
 | [0005](./adr/0005-signed-ban-clock.md) | Ban Clock sign regimes; Unban writes Unban History as `-now` |
 | [0006](./adr/0006-cli-commands-active-ban-status.md) | Mandatory `--command`; `active` / `history` |
 | [0007](./adr/0007-sync-only-element-repair.md) | Element repair is Sync-only; `exec` stays journal Ban/Unban |
 | [0008](./adr/0008-command-sync.md) | `--command sync`; example `crban-sync@.service` |
+| [0009](./adr/0009-deb-remove-drops-ban-ledger.md) | Deb remove drops Ban Ledger under `/var/lib/crban` |
+| [0010](./adr/0010-dual-ban-set-backends.md) | Dual Ban Set backends (nft + ipset); one trait; always linked; explicit `firewall` |

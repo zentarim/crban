@@ -1,6 +1,6 @@
 # crban
 
-A systemd-timer-driven ban runner that reads journal lines, counts IPv4 matches, and adds or removes addresses from nftables sets.
+A systemd-timer-driven ban runner that reads journal lines, counts IPv4 matches, and adds or removes addresses from Ban Sets (nftables or ipset).
 
 Use repo-root `tmp/` for local scratch (plans, drafts, etc.); it is gitignored.
 
@@ -10,7 +10,7 @@ Use repo-root `tmp/` for local scratch (plans, drafts, etc.); it is gitignored.
 
 That same design is multithreaded by nature and keeps a Python interpreter resident in memory for as long as the service runs — which can also make it hang at stop, since threads have to unwind cleanly. For something as simple as watching an SSH log on a single-core, few-hundred-MB VPS, that adds up to a persistent process idling at tens of MB of RAM and steadily accumulating CPU time, even when nothing is actually happening.
 
-crban trades fail2ban's breadth (multiple firewall backends, arbitrary log sources) for a narrower job done cheaply: it only speaks nftables and only reads the systemd journal, and it is invoked by a systemd timer, does one pass, and exits — no daemon, no interpreter, nothing resident between runs. On the same kind of tiny VPS, that's the difference between a service that's always there and one that's a rounding error:
+crban trades fail2ban's breadth (many log sources, long-running daemon) for a narrower job done cheaply: it speaks Ban Sets (nftables or ipset) and only reads the systemd journal, and it is invoked by a systemd timer, does one pass, and exits — no daemon, no interpreter, nothing resident between runs. On the same kind of tiny VPS, that's the difference between a service that's always there and one that's a rounding error:
 
 ```
 # fail2ban: always-on Python daemon
@@ -33,9 +33,11 @@ crban trades fail2ban's breadth (multiple firewall backends, arbitrary log sourc
 ## Build dependencies
 
 - Rust toolchain `1.97.0` (see `rust-toolchain.toml`)
-- `libnftnl-dev`, `libmnl-dev` (nftables FFI; pkg-config + bindgen)
+- `libnftnl-dev`, `libmnl-dev` (nftables + IPSET netlink FFI; pkg-config + bindgen)
 - `libsystemd-dev` (journal FFI; pkg-config + bindgen)
 - clang / libclang (bindgen)
+- `valgrind` (system package) for `make unit-test` / `make all`
+- `cargo-valgrind` `2.4.1` — `make unit-test` installs it with `--locked` if missing
 
 SQLite is linked via `rusqlite` with the `bundled` feature — no system `libsqlite3-dev`.
 
@@ -45,18 +47,33 @@ cargo build --release
 
 The binary is `target/release/crban`.
 
+### Unit tests (Valgrind)
+
+`make unit-test` runs debug unit tests under Valgrind via `cargo valgrind test`
+(no `--features integration`). `VALGRINDFLAGS` enables full leak checking and
+treats definite, indirect, and possible leaks as errors. Still-reachable blocks
+are neither shown nor failing: Valgrind classifies them as "probably ok"
+(common process-lifetime allocations such as Rust std), and including them
+would trip the gate on intentional unfreed memory -- see
+[Valgrind FAQ 5.2](https://valgrind.org/docs/manual/faq.html#faq.deflost).
+Project suppressions live in [`valgrind.supp`](valgrind.supp). `make all` runs
+this gate before the privileged integration suite.
+
 ## Operator setup
 
-crban does **not** create nftables tables, sets, chains, or rules. Before it can Ban, you must provide:
+crban does **not** create Ban Sets or drop/reject rules. Before it can Ban, you must provide:
 
-1. An `ip` family nftables table and set named in the Instance config.
-2. A chain/rule that drops or rejects traffic matching that set.
-3. A systemd oneshot + timer (or equivalent) that runs `crban --command exec --config …` with enough privilege for nftables and journal (often `CAP_NET_ADMIN` / root, and journal read access).
-4. A writable directory for `sqlite_path` and the per-Instance lock file `{dir(sqlite_path)}/crban-<instance_name>.lock`.
+1. A Ban Set named in the Instance config:
+   - **nft:** an `ip` family nftables table and set, plus a chain/rule that drops or rejects traffic matching that set.
+   - **ipset:** a plain `hash:ip family inet` Ipset **without** `timeout`, `counters`, or `skbinfo`, plus an iptables (or equivalent) rule matching that set.
+2. A systemd oneshot + timer (or equivalent) that runs `crban --command exec --config …` with enough privilege for the Ban Set backend and journal (often `CAP_NET_ADMIN` / root, and journal read access).
+3. A writable directory for `sqlite_path` and the per-Instance lock file `{dir(sqlite_path)}/crban-<instance_name>.lock`.
+
+Choose the realization with required `firewall = "nft"` or `firewall = "ipset"`. Config keys are mutually exclusive: nft needs `nft_table` / `nft_set`; ipset needs `ipset`.
 
 ### Example nftables objects
 
-Declarative ruleset (table + set + drop rule), aligned with [`examples/ssh.toml`](examples/ssh.toml):
+Declarative ruleset (table + set + drop rule), aligned with [`examples/ssh-nft.toml`](examples/ssh-nft.toml):
 
 - [`examples/ssh.nft`](examples/ssh.nft)
 
@@ -75,13 +92,24 @@ sudo nft add chain ip filter input '{ type filter hook input priority filter; po
 sudo nft add rule ip filter input ip saddr @crban_ssh drop
 ```
 
+### Example ipset / iptables objects
+
+- [`examples/ssh-ipset.toml`](examples/ssh-ipset.toml) — Instance config with `firewall = "ipset"`
+- [`examples/ssh.iptables`](examples/ssh.iptables) — create `crban_ssh` + INPUT drop match
+
+```bash
+sudo sh examples/ssh.iptables
+```
+
 ### Example config and systemd units
 
-- [`examples/ssh.toml`](examples/ssh.toml) — Instance config (SPEC §4 shape)
+- [`examples/ssh-nft.toml`](examples/ssh-nft.toml) — Instance config (nft default path)
 - [`examples/ssh.nft`](examples/ssh.nft) — nftables table / set / drop rule for that Instance
+- [`examples/ssh-ipset.toml`](examples/ssh-ipset.toml) — Instance config (ipset path)
+- [`examples/ssh.iptables`](examples/ssh.iptables) — ipset + iptables drop for that Instance
 - [`examples/systemd/crban@.service`](examples/systemd/crban@.service) — oneshot template (`exec`)
 - [`examples/systemd/crban@.timer`](examples/systemd/crban@.timer) — timer template
-- [`examples/systemd/crban-sync@.service`](examples/systemd/crban-sync@.service) — boot Sync oneshot (restore Elements after reboot)
+- [`examples/systemd/crban-sync@.service`](examples/systemd/crban-sync@.service) — boot Sync oneshot (restore Elements after reboot; add your own `After=` for Ban Set bring-up)
 - [`examples/bash-completion/crban`](examples/bash-completion/crban) — bash completion for `--command` / `--config`
 
 ### Debian package (recommended)
@@ -97,7 +125,9 @@ sudo dpkg -i target/debian/crban_*.deb
 The package installs `/usr/bin/crban`, `man crban`, systemd templates, bash completion, examples under `/usr/share/doc/crban/examples/`, and a copy of the example Instance config at `/etc/crban/ssh.toml` (Debian conffile). It creates `/var/lib/crban` and does **not** enable any Instance. After install:
 
 ```bash
-# adjust /etc/crban/ssh.toml; load nftables objects (see examples/ssh.nft)
+# adjust /etc/crban/ssh.toml; create Ban Set + drop rule
+#   nft: examples/ssh.nft   |   ipset: examples/ssh-ipset.toml + examples/ssh.iptables
+# optional: drop-in After= for Ban Set bring-up (nftables.service, ipset, …)
 sudo systemctl enable --now crban@ssh.timer
 sudo systemctl enable --now crban-sync@ssh.service
 ```
@@ -109,7 +139,7 @@ sudo systemctl enable --now crban-sync@ssh.service
 ```bash
 sudo install -m755 target/release/crban /usr/bin/crban
 sudo install -d /etc/crban /var/lib/crban
-sudo install -m644 examples/ssh.toml /etc/crban/ssh.toml
+sudo install -m644 examples/ssh-nft.toml /etc/crban/ssh.toml
 sudo install -m644 examples/systemd/crban@.service /usr/lib/systemd/system/
 sudo install -m644 examples/systemd/crban@.timer /usr/lib/systemd/system/
 sudo install -m644 examples/systemd/crban-sync@.service /usr/lib/systemd/system/
@@ -159,9 +189,9 @@ sudo env DATE_FORMAT='%Y-%m-%dT%H:%M:%SZ' \
   crban --command active --config /etc/crban/ssh.toml
 ```
 
-### Monitoring nftables / Ban state
+### Monitoring Ban Set / Ban state
 
-Names below match [`examples/ssh.toml`](examples/ssh.toml) (`ip filter` / `crban_ssh`). Adjust table and set to your config.
+**Nft Set** names below match [`examples/ssh-nft.toml`](examples/ssh-nft.toml) (`ip filter` / `crban_ssh`). Adjust table and set to your config.
 
 ```bash
 # Set definition and current Elements (banned IPv4 addresses)
@@ -179,8 +209,21 @@ sudo nft list table ip filter | grep -n crban_ssh
 # Element count (JSON; needs jq)
 sudo nft -j list set ip filter crban_ssh \
   | jq '[.nftables[] | select(.set != null) | .set.elem // [] | length] | add // 0'
+```
 
-# Ban Ledger (violations + ban_clock); table name = instance_name
+**Ipset** names below match [`examples/ssh-ipset.toml`](examples/ssh-ipset.toml) (`crban_ssh`).
+
+```bash
+# Set header (type/family/extensions) and Members (Elements)
+sudo ipset list crban_ssh
+
+# Members only
+sudo ipset list crban_ssh -o save | grep '^add '
+```
+
+**Ban Ledger** (same for either backend); table name = `instance_name`:
+
+```bash
 # Active / expired ban clocks (positive):
 sqlite3 /var/lib/crban/crban.db \
   "SELECT printf('%d.%d.%d.%d', ipv4>>24&255, ipv4>>16&255, ipv4>>8&255, ipv4&255) AS ip,
@@ -206,20 +249,25 @@ journalctl -u crban@ssh.service -n 50 --no-pager
 
 ## Integration tests
 
-Need root (or sufficient caps/groups) for nftables netlink and a readable system journal.
+Need root (or sufficient caps/groups) for Ban Set netlink and a readable system journal.
 Pass your user `PATH`/`HOME` so rustup's `cargo` is found (do not use `sudo -E`):
 
 ```bash
 sudo nft add table ip crban_test
 sudo nft add set ip crban_test crban_addrs '{ type ipv4_addr; }'
+sudo ipset create crban_test hash:ip family inet
+sudo ipset create crban_test_timeout hash:ip family inet timeout 5
 sudo env "PATH=$PATH" "HOME=$HOME" \
   CRBAN_TEST_NFT_TABLE=crban_test \
   CRBAN_TEST_NFT_SET=crban_addrs \
+  CRBAN_TEST_IPSET=crban_test \
   CRBAN_TEST_JOURNAL_UNIT=systemd-journald.service \
   cargo test --features integration
 ```
 
-That suite includes nft Element round-trips, journal reads, `--command active` / `history` status tests, and `--command sync` Ban Ledger ↔ Nft Set repair.
+Optional: when `CRBAN_TEST_IPSET` is set, also create `{name}_timeout` (e.g. `crban_test_timeout`) for the resolve-reject path.
+
+That suite includes nft and ipset Element round-trips (plus resolve reject of a timeout-enabled Ipset when `CRBAN_TEST_IPSET` is set), journal reads, `--command active` / `history` status tests, and `--command sync` Ban Ledger ↔ Ban Set repair.
 
 Normal `cargo test` / `check.sh` never compiles these privileged tests.
 

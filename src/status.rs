@@ -14,7 +14,7 @@ use crate::config::{Config, ConfigError};
 use crate::ipv4::format_ipv4;
 use crate::ledger::{BanLedger, LedgerError, LedgerRow};
 use crate::lock::{InstanceLock, LockError};
-use crate::workflow::{NftBackend, NftError};
+use crate::workflow::{BanSetBackend, BanSetError};
 
 const DATE_FORMAT_ENV: &str = "DATE_FORMAT";
 
@@ -28,7 +28,7 @@ pub enum StatusError {
     #[error(transparent)]
     Ledger(#[from] LedgerError),
     #[error(transparent)]
-    Nft(#[from] NftError),
+    BanSet(#[from] BanSetError),
     #[error("invalid DATE_FORMAT: {0}")]
     DateFormat(String),
     #[error("system clock before Unix epoch: {0}")]
@@ -147,19 +147,18 @@ fn write_history_rows(
 
 /// `--command active`: list Active Bans; warn on missing Elements (ADR-0006).
 pub fn run_active(
-    config_path: &Path,
-    nft: &mut impl NftBackend,
+    cfg: &Config,
+    ban_set: &mut impl BanSetBackend,
     out: &mut impl Write,
 ) -> Result<(), StatusError> {
-    let cfg = Config::load(config_path)?;
     let _lock = InstanceLock::acquire(&cfg.sqlite_path, &cfg.instance_name)?;
     let ledger = BanLedger::open_existing(&cfg.sqlite_path, &cfg.instance_name)?;
-    nft.resolve_set(&cfg.nft_table, &cfg.nft_set)?;
-    let elements = nft.list_elements()?;
+    ban_set.resolve()?;
+    let elements = ban_set.list_elements()?;
     let rows = ledger.list_active_bans()?;
     let date_format = date_format_from_env()?;
     let now = unix_now_secs()?;
-    // Print only after nft+ledger succeeded (no partial TSV on failure).
+    // Print only after Ban Set+ledger succeeded (no partial TSV on failure).
     write_active_rows(out, &rows, now, date_format.as_deref())?;
     warn_missing_elements(&cfg.instance_name, &rows, &elements);
     Ok(())
@@ -185,7 +184,7 @@ fn warn_missing_elements(instance: &str, rows: &[LedgerRow], elements: &HashSet<
     }
 }
 
-/// Active Ban IPv4s with no Element in the Nft Set (drift).
+/// Active Ban IPv4s with no Element in the Ban Set (drift).
 fn missing_element_ips(rows: &[LedgerRow], elements: &HashSet<u32>) -> Vec<u32> {
     rows.iter()
         .map(|r| r.ipv4)
@@ -321,6 +320,7 @@ mod integration {
             let toml = format!(
                 r#"
 instance_name = "{instance}"
+firewall = "nft"
 nft_table = "{table}"
 nft_set = "{set}"
 journal_unit = "systemd-journald.service"
@@ -368,8 +368,9 @@ sqlite_path = "{sqlite}"
         };
 
         let fx = Fixture::create(table, set);
-        let mut nft = NftTables::new();
-        nft.resolve_set(&fx.table, &fx.set)
+        let cfg = Config::load(&fx.config_path).unwrap();
+        let mut nft = NftTables::new(&fx.table, &fx.set).expect("construct");
+        nft.resolve()
             .expect("resolve precreated set (need CAP_NET_ADMIN and existing set)");
 
         // Ensure clean slate for our test addresses.
@@ -380,7 +381,7 @@ sqlite_path = "{sqlite}"
             .expect("add Active Ban Element");
 
         let mut active_out = Vec::new();
-        run_active(&fx.config_path, &mut nft, &mut active_out).expect("active");
+        run_active(&cfg, &mut nft, &mut active_out).expect("active");
         let active_text = String::from_utf8(active_out).unwrap();
         assert!(
             active_text.starts_with("IPv4\tViolations\tUnban at\tUnban in\n"),
@@ -415,7 +416,7 @@ sqlite_path = "{sqlite}"
         nft.delete_element(fx.active_ip)
             .expect("remove Element for drift case");
         let mut drift_out = Vec::new();
-        run_active(&fx.config_path, &mut nft, &mut drift_out).expect("active with drift");
+        run_active(&cfg, &mut nft, &mut drift_out).expect("active with drift");
         let drift_text = String::from_utf8(drift_out).unwrap();
         assert!(
             drift_text.contains("192.0.2.21\t2\t1800000000\t"),
@@ -439,6 +440,7 @@ sqlite_path = "{sqlite}"
         let toml = format!(
             r#"
 instance_name = "{instance}"
+firewall = "nft"
 nft_table = "crban_missing_table_zzz"
 nft_set = "crban_missing_set_zzz"
 journal_unit = "systemd-journald.service"
@@ -454,10 +456,12 @@ sqlite_path = "{sqlite}"
         );
         fs::write(&config_path, toml).unwrap();
 
-        let mut nft = NftTables::new();
+        let cfg = Config::load(&config_path).unwrap();
+        let mut nft =
+            NftTables::new("crban_missing_table_zzz", "crban_missing_set_zzz").expect("construct");
         let mut out = Vec::new();
-        let err = run_active(&config_path, &mut nft, &mut out).unwrap_err();
-        assert!(matches!(err, StatusError::Nft(_)), "{err}");
+        let err = run_active(&cfg, &mut nft, &mut out).unwrap_err();
+        assert!(matches!(err, StatusError::BanSet(_)), "{err}");
         assert!(
             out.is_empty(),
             "no TSV on nft failure, got {}",
