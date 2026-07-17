@@ -51,9 +51,13 @@ The binary is `target/release/crban`.
 
 `make unit-test` runs debug unit tests under Valgrind via `cargo valgrind test`
 (no `--features integration`). `VALGRINDFLAGS` enables full leak checking and
-treats all leak kinds (including reachable) as errors. Project suppressions live
-in [`valgrind.supp`](valgrind.supp). `make all` runs this gate before the
-privileged integration suite.
+treats definite, indirect, and possible leaks as errors. Still-reachable blocks
+are neither shown nor failing: Valgrind classifies them as "probably ok"
+(common process-lifetime allocations such as Rust std), and including them
+would trip the gate on intentional unfreed memory -- see
+[Valgrind FAQ 5.2](https://valgrind.org/docs/manual/faq.html#faq.deflost).
+Project suppressions live in [`valgrind.supp`](valgrind.supp). `make all` runs
+this gate before the privileged integration suite.
 
 ## Operator setup
 
