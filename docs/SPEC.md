@@ -117,8 +117,8 @@ max_occurrence_count = 5
 ban_time_secs = 3600
 ban_time_factor = 2.0
 ban_time_max_secs = 86400
-regexp = 'authentication failure; .* rhost=(?<ipv4>\\d+\\.\\d+\\.\\d+\\.\\d+)'
-sqlite_path = "/var/lib/crban/crban.db"
+regexp = 'Failed password for .* from (?<ipv4>\\d+\\.\\d+\\.\\d+\\.\\d+) port \\d+'
+sqlite_path = "/var/lib/crban/ssh.db"
 ```
 
 ### Example (ipset)
@@ -133,8 +133,8 @@ max_occurrence_count = 5
 ban_time_secs = 3600
 ban_time_factor = 2.0
 ban_time_max_secs = 86400
-regexp = 'authentication failure; .* rhost=(?<ipv4>\\d+\\.\\d+\\.\\d+\\.\\d+)'
-sqlite_path = "/var/lib/crban/crban.db"
+regexp = 'Failed password for .* from (?<ipv4>\\d+\\.\\d+\\.\\d+\\.\\d+) port \\d+'
+sqlite_path = "/var/lib/crban/ssh.db"
 ```
 
 ---
@@ -335,8 +335,8 @@ Before crban can Ban effectively, the operator must provide (outside this binary
 
 1. A Ban Set named in config:
    - **nft:** an `ip` family nftables table and set, plus a chain/rule that drops/rejects traffic matching that set.
-   - **ipset:** a plain `hash:ip family inet` Ipset **without timeout/counters/skbinfo**, plus an iptables (or equivalent) rule that matches that set for drop/reject.
-2. systemd unit + timer invoking `crban --command exec --config ...` with sufficient privileges (e.g. CAP_NET_ADMIN / root as required for Ban Set backends and journal). Optional boot Sync oneshot (`crban-sync@.service`) before the timer `exec` (ADR-0008). Shipped `crban@.service` / `crban-sync@.service` do not hard-depend on `nftables.service`; operators should add `After=` for their own Ban Set bring-up (nftables, ipset, netfilter-persistent, etc.).
+   - **ipset:** a plain `hash:ip family inet` Ipset **without timeout/counters/skbinfo**, plus an iptables (or equivalent) rule that matches that set for drop/reject. On Debian/Ubuntu-style hosts, `iptables-persistent` may be used together with `ipset-persistent` (via `netfilter-persistent`): install both, `systemctl enable --now netfilter-persistent.service`, load the operator set/rules (e.g. `examples/ssh.iptables`), then `netfilter-persistent save`. Pair with Sync and `After=netfilter-persistent.service` so Elements return from the Ban Ledger (README has a full ssh example).
+2. systemd unit + timer invoking `crban --command exec --config ...` with sufficient privileges (e.g. CAP_NET_ADMIN / root as required for Ban Set backends and journal). Optional boot Sync oneshot (`crban-sync@.service`) before the timer `exec` (ADR-0008). Shipped `crban@.service` / `crban-sync@.service` do not hard-depend on `nftables.service`; operators should add `After=` for their own Ban Set bring-up (nftables, `ipset-persistent` / `iptables-persistent` / `netfilter-persistent`, etc.).
 3. Writable path for `sqlite_path` and the Instance lock file.
 
 ---

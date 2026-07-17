@@ -78,7 +78,7 @@ mod tests {
 
     #[test]
     fn lock_path_uses_sqlite_parent() {
-        let p = lock_path(Path::new("/var/lib/crban/crban.db"), "sshd");
+        let p = lock_path(Path::new("/var/lib/crban/ssh.db"), "sshd");
         assert_eq!(p, PathBuf::from("/var/lib/crban/crban-sshd.lock"));
     }
 
