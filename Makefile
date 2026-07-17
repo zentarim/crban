@@ -2,10 +2,14 @@ SHELL := /bin/bash
 .DEFAULT_GOAL := all
 
 CARGO_VALGRIND_VERSION := 2.4.1
-# Strict Memcheck: full leak search; report and fail on all leak kinds
-# (definite, indirect, possible, reachable). cargo-valgrind still applies its
-# Rust std suppressions; project ones live in valgrind.supp.
-VALGRINDFLAGS := --leak-check=full --show-leak-kinds=all --errors-for-leak-kinds=all --suppressions=$(CURDIR)/valgrind.supp
+# Memcheck: full leak search. Fail on definite/indirect/possible only
+# (not still-reachable — Valgrind FAQ: "probably ok"; Rust std keeps
+# process-lifetime allocations). show-leak-kinds must match: cargo-valgrind
+# treats any reported leak XML as failure. See:
+# https://valgrind.org/docs/manual/faq.html#faq.deflost
+# cargo-valgrind still applies its Rust std suppressions; project ones live
+# in valgrind.supp.
+VALGRINDFLAGS := --leak-check=full --show-leak-kinds=definite,indirect,possible --errors-for-leak-kinds=definite,indirect,possible --suppressions=$(CURDIR)/valgrind.supp
 export VALGRINDFLAGS
 
 all: lint unit-test test release
