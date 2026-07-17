@@ -1,5 +1,6 @@
 # Example Instance config for ssh via Ipset (SPEC §4, ADR-0010).
 # Pair with examples/ssh.iptables. Adjust paths, set name, and regexp for your host.
+# Optional persistence: iptables-persistent + ipset-persistent (see README / SPEC §13).
 
 instance_name = "ssh"
 firewall = "ipset"
