@@ -265,7 +265,7 @@ ban_time_secs = 3600
 ban_time_factor = 2.0
 ban_time_max_secs = 86400
 regexp = 'authentication failure; .* rhost=(?<ipv4>\d+\.\d+\.\d+\.\d+)'
-sqlite_path = "/var/lib/crban/crban.db"
+sqlite_path = "/var/lib/crban/ssh.db"
 "#
         .to_owned()
     }
@@ -282,7 +282,7 @@ ban_time_secs = 3600
 ban_time_factor = 2.0
 ban_time_max_secs = 86400
 regexp = 'authentication failure; .* rhost=(?<ipv4>\d+\.\d+\.\d+\.\d+)'
-sqlite_path = "/var/lib/crban/crban.db"
+sqlite_path = "/var/lib/crban/ssh.db"
 "#
         .to_owned()
     }
@@ -305,7 +305,7 @@ sqlite_path = "/var/lib/crban/crban.db"
         assert_eq!(cfg.ban_time_secs, 3600);
         assert!((cfg.ban_time_factor - 2.0).abs() < f64::EPSILON);
         assert_eq!(cfg.ban_time_max_secs, Some(86400));
-        assert_eq!(cfg.sqlite_path, PathBuf::from("/var/lib/crban/crban.db"));
+        assert_eq!(cfg.sqlite_path, PathBuf::from("/var/lib/crban/ssh.db"));
         assert!(has_named_group(&cfg.regexp, "ipv4"));
     }
 
@@ -319,6 +319,25 @@ sqlite_path = "/var/lib/crban/crban.db"
             }
         );
         assert_eq!(cfg.ban_set.firewall(), Firewall::Ipset);
+    }
+
+    #[test]
+    fn shipped_ssh_examples_parse_and_match_failed_password() {
+        let nft = include_str!("../examples/ssh-nft.toml");
+        let ipset = include_str!("../examples/ssh-ipset.toml");
+        let cfg = Config::parse(nft).expect("ssh-nft.toml");
+        Config::parse(ipset).expect("ssh-ipset.toml");
+        let line = "Failed password for root from 176.53.159.197 port 1758 ssh2";
+        let caps = cfg.regexp.captures(line).expect("Failed password line");
+        assert_eq!(&caps["ipv4"], "176.53.159.197");
+        assert!(
+            cfg.regexp
+                .captures(
+                    "pam_unix(sshd:auth): authentication failure; logname= uid=0 euid=0 tty=ssh ruser= rhost=45.148.10.157  user=root"
+                )
+                .is_none(),
+            "PAM authentication failure lines must not match"
+        );
     }
 
     #[test]
@@ -543,7 +562,7 @@ max_occurrence_count = 5
 ban_time_secs = 3600
 ban_time_factor = 2.0
 regexp = 'from (?<ipv4>\d+\.\d+\.\d+\.\d+)'
-sqlite_path = "/var/lib/crban/crban.db"
+sqlite_path = "/var/lib/crban/ssh.db"
 "#;
         assert!(matches!(
             Config::parse(text).unwrap_err(),

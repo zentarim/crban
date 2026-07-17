@@ -101,6 +101,45 @@ sudo nft add rule ip filter input ip saddr @crban_ssh drop
 sudo sh examples/ssh.iptables
 ```
 
+#### Persist with iptables-persistent + ipset-persistent (Debian/Ubuntu)
+
+Install the persistence plugins, enable boot restore, load the ssh example
+objects, then save the running Ipset + iptables rules:
+
+```bash
+# 1. Install (debconf may ask whether to save current rules — Yes/No either way;
+#    you will save explicitly after loading the example below)
+sudo apt-get update
+sudo apt-get install -y iptables-persistent ipset-persistent
+
+# 2. Enable boot restore (iptables-persistent pulls in netfilter-persistent)
+sudo systemctl enable --now netfilter-persistent.service
+
+# 3. Create the plain Ipset + INPUT drop match (examples/ssh.iptables)
+sudo sh examples/ssh.iptables
+
+# 4. Persist current ipset + iptables (and ip6tables) into
+#    /etc/iptables/ipsets and /etc/iptables/rules.v{4,6}
+sudo netfilter-persistent save
+```
+
+After reboot, `netfilter-persistent` restores the empty/plain `crban_ssh` set and
+the INPUT match. Enable Sync with an `After=` on that bring-up so Ban Ledger
+Elements return into the set:
+
+```bash
+# /etc/systemd/system/crban-sync@ssh.service.d/after-netfilter.conf
+# [Unit]
+# After=netfilter-persistent.service
+
+sudo systemctl enable --now crban-sync@ssh.service
+```
+
+Do not rely on `netfilter-persistent save` alone to keep banned Elements across
+reboot while crban is running: Ban Clock / Elements belong in the Ban Ledger;
+Sync re-adds them. Save again only when you change the operator-owned set shape
+or iptables policy (not after every Ban).
+
 ### Example config and systemd units
 
 - [`examples/ssh-nft.toml`](examples/ssh-nft.toml) — Instance config (nft default path)
@@ -225,7 +264,7 @@ sudo ipset list crban_ssh -o save | grep '^add '
 
 ```bash
 # Active / expired ban clocks (positive):
-sqlite3 /var/lib/crban/crban.db \
+sqlite3 /var/lib/crban/ssh.db \
   "SELECT printf('%d.%d.%d.%d', ipv4>>24&255, ipv4>>16&255, ipv4>>8&255, ipv4&255) AS ip,
           violations_count,
           datetime(ban_clock, 'unixepoch') AS ban_until_utc
@@ -234,7 +273,7 @@ sqlite3 /var/lib/crban/crban.db \
    ORDER BY ban_clock;"
 
 # Unban History (negative ban_clock = -unix_secs of last Unban):
-sqlite3 /var/lib/crban/crban.db \
+sqlite3 /var/lib/crban/ssh.db \
   "SELECT printf('%d.%d.%d.%d', ipv4>>24&255, ipv4>>16&255, ipv4>>8&255, ipv4&255) AS ip,
           violations_count,
           datetime(-ban_clock, 'unixepoch') AS last_unban_utc

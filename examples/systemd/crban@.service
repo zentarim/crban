@@ -3,9 +3,11 @@ Description=crban oneshot for Instance %i
 After=network-online.target
 Wants=network-online.target
 # Ban Set bring-up is Instance-specific (nftables.service, ipset restore,
-# netfilter-persistent, a custom oneshot, etc.). Add After= via a drop-in for
-# your host; this unit does not hard-depend on nftables.service.
+# iptables-persistent + ipset-persistent / netfilter-persistent, a custom
+# oneshot, etc.). Add After= via a drop-in for your host; this unit does not
+# hard-depend on nftables.service.
 # Example drop-in: After=nftables.service
+# Example (iptables): After=netfilter-persistent.service
 
 [Service]
 Type=oneshot
