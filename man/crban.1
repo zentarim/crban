@@ -456,7 +456,28 @@ do not hard-depend on
 Add an
 .B After=
 drop-in for whatever brings up your Ban Set
-(nftables, ipset restore, netfilter-persistent, and so on).
+(nftables, ipset restore,
+.BR netfilter\-persistent ,
+and so on).
+For iptables Instances, Debian/Ubuntu-style hosts may use
+.B iptables-persistent
+together with
+.B ipset-persistent
+(typically via
+.BR netfilter\-persistent )
+to restore the plain Ipset and matching rules across reboot:
+install both packages, enable
+.BR netfilter\-persistent.service ,
+load the operator rules
+.RI ( examples/ssh.iptables ),
+then run
+.BR "netfilter-persistent save" .
+Use
+.B crban\-sync@.service
+with
+.B After=netfilter\-persistent.service
+so Ban Ledger Elements are re-added after that bring-up.
+See the package README section on iptables-persistent.
 .SH EXAMPLES
 .nf
 .RS

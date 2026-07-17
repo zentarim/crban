@@ -13,6 +13,15 @@
 # objects; it only adds/removes Ipset Elements.
 #
 # Constraints (ADR-0010): do NOT add timeout, counters, or skbinfo to the set.
+#
+# Persistence (optional, Debian/Ubuntu):
+#   sudo apt-get install -y iptables-persistent ipset-persistent
+#   sudo systemctl enable --now netfilter-persistent.service
+#   sudo sh examples/ssh.iptables
+#   sudo netfilter-persistent save
+# Pair with crban-sync@.service and After=netfilter-persistent.service so
+# Elements return from the Ban Ledger after bring-up. See README
+# "Persist with iptables-persistent + ipset-persistent".
 
 set -eu
 
