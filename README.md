@@ -225,7 +225,7 @@ sudo ipset list crban_ssh -o save | grep '^add '
 
 ```bash
 # Active / expired ban clocks (positive):
-sqlite3 /var/lib/crban/crban.db \
+sqlite3 /var/lib/crban/ssh.db \
   "SELECT printf('%d.%d.%d.%d', ipv4>>24&255, ipv4>>16&255, ipv4>>8&255, ipv4&255) AS ip,
           violations_count,
           datetime(ban_clock, 'unixepoch') AS ban_until_utc
@@ -234,7 +234,7 @@ sqlite3 /var/lib/crban/crban.db \
    ORDER BY ban_clock;"
 
 # Unban History (negative ban_clock = -unix_secs of last Unban):
-sqlite3 /var/lib/crban/crban.db \
+sqlite3 /var/lib/crban/ssh.db \
   "SELECT printf('%d.%d.%d.%d', ipv4>>24&255, ipv4>>16&255, ipv4>>8&255, ipv4&255) AS ip,
           violations_count,
           datetime(-ban_clock, 'unixepoch') AS last_unban_utc

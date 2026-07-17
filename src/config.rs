@@ -265,7 +265,7 @@ ban_time_secs = 3600
 ban_time_factor = 2.0
 ban_time_max_secs = 86400
 regexp = 'authentication failure; .* rhost=(?<ipv4>\d+\.\d+\.\d+\.\d+)'
-sqlite_path = "/var/lib/crban/crban.db"
+sqlite_path = "/var/lib/crban/ssh.db"
 "#
         .to_owned()
     }
@@ -282,7 +282,7 @@ ban_time_secs = 3600
 ban_time_factor = 2.0
 ban_time_max_secs = 86400
 regexp = 'authentication failure; .* rhost=(?<ipv4>\d+\.\d+\.\d+\.\d+)'
-sqlite_path = "/var/lib/crban/crban.db"
+sqlite_path = "/var/lib/crban/ssh.db"
 "#
         .to_owned()
     }
@@ -305,7 +305,7 @@ sqlite_path = "/var/lib/crban/crban.db"
         assert_eq!(cfg.ban_time_secs, 3600);
         assert!((cfg.ban_time_factor - 2.0).abs() < f64::EPSILON);
         assert_eq!(cfg.ban_time_max_secs, Some(86400));
-        assert_eq!(cfg.sqlite_path, PathBuf::from("/var/lib/crban/crban.db"));
+        assert_eq!(cfg.sqlite_path, PathBuf::from("/var/lib/crban/ssh.db"));
         assert!(has_named_group(&cfg.regexp, "ipv4"));
     }
 
@@ -543,7 +543,7 @@ max_occurrence_count = 5
 ban_time_secs = 3600
 ban_time_factor = 2.0
 regexp = 'from (?<ipv4>\d+\.\d+\.\d+\.\d+)'
-sqlite_path = "/var/lib/crban/crban.db"
+sqlite_path = "/var/lib/crban/ssh.db"
 "#;
         assert!(matches!(
             Config::parse(text).unwrap_err(),
