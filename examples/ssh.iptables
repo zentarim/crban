@@ -1,0 +1,23 @@
+#!/bin/sh
+# Example iptables + ipset objects for the ssh Instance (matches examples/ssh-ipset.toml).
+#
+# Creates:
+#   ipset  crban_ssh   (plain hash:ip family inet; Elements managed by crban)
+#   iptables INPUT rule matching that set and dropping
+#
+# Load (requires root / CAP_NET_ADMIN):
+#   sudo sh examples/ssh.iptables
+#
+# Warning: merge into your existing firewall policy instead of running this
+# blindly on a host that already has INPUT rules. crban never creates these
+# objects; it only adds/removes Ipset Elements.
+#
+# Constraints (ADR-0010): do NOT add timeout, counters, or skbinfo to the set.
+
+set -eu
+
+ipset create crban_ssh hash:ip family inet 2>/dev/null || true
+# Idempotent-ish: skip if an equivalent rule already exists.
+if ! iptables -C INPUT -m set --match-set crban_ssh src -j DROP 2>/dev/null; then
+	iptables -I INPUT -m set --match-set crban_ssh src -j DROP
+fi

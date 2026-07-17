@@ -10,12 +10,35 @@ use thiserror::Error;
 /// Maximum length of `instance_name` (SPEC §4).
 pub const INSTANCE_NAME_MAX_LEN: usize = 64;
 
+/// Which Ban Set realization an Instance uses (ADR-0010).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Firewall {
+    Nft,
+    Ipset,
+}
+
+/// Validated Ban Set identity from config (ADR-0010).
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum BanSetTarget {
+    Nft { table: String, set: String },
+    Ipset { name: String },
+}
+
+impl BanSetTarget {
+    /// Firewall realization implied by this target.
+    pub fn firewall(&self) -> Firewall {
+        match self {
+            Self::Nft { .. } => Firewall::Nft,
+            Self::Ipset { .. } => Firewall::Ipset,
+        }
+    }
+}
+
 /// Validated Instance configuration.
 #[derive(Clone, Debug)]
 pub struct Config {
     pub instance_name: String,
-    pub nft_table: String,
-    pub nft_set: String,
+    pub ban_set: BanSetTarget,
     pub journal_unit: String,
     pub journal_window_secs: u64,
     pub max_occurrence_count: u64,
@@ -30,8 +53,13 @@ pub struct Config {
 #[derive(Debug, Deserialize)]
 struct RawConfig {
     instance_name: String,
-    nft_table: String,
-    nft_set: String,
+    firewall: String,
+    #[serde(default)]
+    nft_table: Option<String>,
+    #[serde(default)]
+    nft_set: Option<String>,
+    #[serde(default)]
+    ipset: Option<String>,
     journal_unit: String,
     journal_window_secs: u64,
     max_occurrence_count: u64,
@@ -71,10 +99,22 @@ pub enum ConfigError {
     Regexp(#[from] regex::Error),
     #[error("regexp must define named capture group `ipv4`")]
     MissingIpv4Group,
+    #[error("firewall must be \"nft\" or \"ipset\", got {0:?}")]
+    InvalidFirewall(String),
+    #[error("firewall = \"nft\" requires non-empty nft_table and nft_set")]
+    MissingNftKeys,
+    #[error("firewall = \"ipset\" requires non-empty ipset")]
+    MissingIpsetKey,
+    #[error("firewall = \"nft\" rejects ipset key (strict mutual exclusion)")]
+    IpsetKeyWithNft,
+    #[error("firewall = \"ipset\" rejects nft_table / nft_set (strict mutual exclusion)")]
+    NftKeysWithIpset,
     #[error("nft_table must not be empty")]
     EmptyNftTable,
     #[error("nft_set must not be empty")]
     EmptyNftSet,
+    #[error("ipset must not be empty")]
+    EmptyIpset,
     #[error("journal_unit must not be empty")]
     EmptyJournalUnit,
     #[error("sqlite_path must not be empty")]
@@ -100,12 +140,6 @@ impl Config {
     fn from_raw(raw: RawConfig) -> Result<Self, ConfigError> {
         validate_instance_name(&raw.instance_name)?;
 
-        if raw.nft_table.is_empty() {
-            return Err(ConfigError::EmptyNftTable);
-        }
-        if raw.nft_set.is_empty() {
-            return Err(ConfigError::EmptyNftSet);
-        }
         if raw.journal_unit.is_empty() {
             return Err(ConfigError::EmptyJournalUnit);
         }
@@ -136,10 +170,11 @@ impl Config {
             return Err(ConfigError::MissingIpv4Group);
         }
 
+        let ban_set = ban_set_from_raw(&raw)?;
+
         Ok(Self {
             instance_name: raw.instance_name,
-            nft_table: raw.nft_table,
-            nft_set: raw.nft_set,
+            ban_set,
             journal_unit: raw.journal_unit,
             journal_window_secs: raw.journal_window_secs,
             max_occurrence_count: raw.max_occurrence_count,
@@ -149,6 +184,47 @@ impl Config {
             regexp,
             sqlite_path: PathBuf::from(raw.sqlite_path),
         })
+    }
+}
+
+fn ban_set_from_raw(raw: &RawConfig) -> Result<BanSetTarget, ConfigError> {
+    let firewall = match raw.firewall.as_str() {
+        "nft" => Firewall::Nft,
+        "ipset" => Firewall::Ipset,
+        other => return Err(ConfigError::InvalidFirewall(other.to_owned())),
+    };
+
+    let nft_table = raw.nft_table.as_deref();
+    let nft_set = raw.nft_set.as_deref();
+    let ipset = raw.ipset.as_deref();
+
+    match firewall {
+        Firewall::Nft => {
+            if ipset.is_some() {
+                return Err(ConfigError::IpsetKeyWithNft);
+            }
+            match (nft_table, nft_set) {
+                (None, _) | (_, None) => Err(ConfigError::MissingNftKeys),
+                (Some(""), _) => Err(ConfigError::EmptyNftTable),
+                (_, Some("")) => Err(ConfigError::EmptyNftSet),
+                (Some(table), Some(set)) => Ok(BanSetTarget::Nft {
+                    table: table.to_owned(),
+                    set: set.to_owned(),
+                }),
+            }
+        }
+        Firewall::Ipset => {
+            if nft_table.is_some() || nft_set.is_some() {
+                return Err(ConfigError::NftKeysWithIpset);
+            }
+            match ipset {
+                None => Err(ConfigError::MissingIpsetKey),
+                Some("") => Err(ConfigError::EmptyIpset),
+                Some(name) => Ok(BanSetTarget::Ipset {
+                    name: name.to_owned(),
+                }),
+            }
+        }
     }
 }
 
@@ -179,6 +255,7 @@ mod tests {
     fn valid_toml() -> String {
         r#"
 instance_name = "ssh"
+firewall = "nft"
 nft_table = "filter"
 nft_set = "crban_ssh"
 journal_unit = "ssh.service"
@@ -193,12 +270,35 @@ sqlite_path = "/var/lib/crban/crban.db"
         .to_owned()
     }
 
+    fn valid_ipset_toml() -> String {
+        r#"
+instance_name = "ssh"
+firewall = "ipset"
+ipset = "crban_ssh"
+journal_unit = "ssh.service"
+journal_window_secs = 600
+max_occurrence_count = 5
+ban_time_secs = 3600
+ban_time_factor = 2.0
+ban_time_max_secs = 86400
+regexp = 'authentication failure; .* rhost=(?<ipv4>\d+\.\d+\.\d+\.\d+)'
+sqlite_path = "/var/lib/crban/crban.db"
+"#
+        .to_owned()
+    }
+
     #[test]
-    fn parse_valid_example() {
+    fn parse_valid_nft_example() {
         let cfg = Config::parse(&valid_toml()).unwrap();
         assert_eq!(cfg.instance_name, "ssh");
-        assert_eq!(cfg.nft_table, "filter");
-        assert_eq!(cfg.nft_set, "crban_ssh");
+        assert_eq!(
+            cfg.ban_set,
+            BanSetTarget::Nft {
+                table: "filter".into(),
+                set: "crban_ssh".into(),
+            }
+        );
+        assert_eq!(cfg.ban_set.firewall(), Firewall::Nft);
         assert_eq!(cfg.journal_unit, "ssh.service");
         assert_eq!(cfg.journal_window_secs, 600);
         assert_eq!(cfg.max_occurrence_count, 5);
@@ -207,6 +307,18 @@ sqlite_path = "/var/lib/crban/crban.db"
         assert_eq!(cfg.ban_time_max_secs, Some(86400));
         assert_eq!(cfg.sqlite_path, PathBuf::from("/var/lib/crban/crban.db"));
         assert!(has_named_group(&cfg.regexp, "ipv4"));
+    }
+
+    #[test]
+    fn parse_ipset_firewall() {
+        let cfg = Config::parse(&valid_ipset_toml()).unwrap();
+        assert_eq!(
+            cfg.ban_set,
+            BanSetTarget::Ipset {
+                name: "crban_ssh".into(),
+            }
+        );
+        assert_eq!(cfg.ban_set.firewall(), Firewall::Ipset);
     }
 
     #[test]
@@ -365,5 +477,77 @@ sqlite_path = "/var/lib/crban/crban.db"
     fn reject_empty_sqlite_path() {
         let err = Config::parse(&with_field("sqlite_path", "sqlite_path = \"\"")).unwrap_err();
         assert!(matches!(err, ConfigError::EmptySqlitePath));
+    }
+
+    #[test]
+    fn reject_invalid_firewall() {
+        let err = Config::parse(&with_field("firewall", "firewall = \"iptables\"")).unwrap_err();
+        assert!(matches!(err, ConfigError::InvalidFirewall(_)));
+    }
+
+    #[test]
+    fn reject_missing_firewall() {
+        let text = valid_toml().replace("firewall = \"nft\"\n", "");
+        assert!(matches!(
+            Config::parse(&text).unwrap_err(),
+            ConfigError::Toml(_)
+        ));
+    }
+
+    #[test]
+    fn reject_ipset_key_with_nft() {
+        let mut text = valid_toml();
+        text.insert_str(text.find("nft_table").unwrap(), "ipset = \"crban_ssh\"\n");
+        assert!(matches!(
+            Config::parse(&text).unwrap_err(),
+            ConfigError::IpsetKeyWithNft
+        ));
+    }
+
+    #[test]
+    fn reject_nft_keys_with_ipset_firewall() {
+        let mut text = valid_ipset_toml();
+        text.push_str("nft_table = \"filter\"\n");
+        assert!(matches!(
+            Config::parse(&text).unwrap_err(),
+            ConfigError::NftKeysWithIpset
+        ));
+    }
+
+    #[test]
+    fn reject_missing_ipset_when_firewall_ipset() {
+        let text = valid_ipset_toml().replace("ipset = \"crban_ssh\"\n", "");
+        assert!(matches!(
+            Config::parse(&text).unwrap_err(),
+            ConfigError::MissingIpsetKey
+        ));
+    }
+
+    #[test]
+    fn reject_empty_ipset_name() {
+        let text = valid_ipset_toml().replace("ipset = \"crban_ssh\"", "ipset = \"\"");
+        assert!(matches!(
+            Config::parse(&text).unwrap_err(),
+            ConfigError::EmptyIpset
+        ));
+    }
+
+    #[test]
+    fn reject_missing_nft_keys_when_firewall_nft() {
+        let text = r#"
+instance_name = "ssh"
+firewall = "nft"
+journal_unit = "ssh.service"
+journal_window_secs = 600
+max_occurrence_count = 5
+ban_time_secs = 3600
+ban_time_factor = 2.0
+regexp = 'from (?<ipv4>\d+\.\d+\.\d+\.\d+)'
+sqlite_path = "/var/lib/crban/crban.db"
+"#;
+        assert!(matches!(
+            Config::parse(text).unwrap_err(),
+            ConfigError::MissingNftKeys
+        ));
     }
 }

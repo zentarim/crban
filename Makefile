@@ -1,7 +1,18 @@
 SHELL := /bin/bash
 .DEFAULT_GOAL := all
 
-all: lint test release
+CARGO_VALGRIND_VERSION := 2.4.1
+# Memcheck: full leak search. Fail on definite/indirect/possible only
+# (not still-reachable — Valgrind FAQ: "probably ok"; Rust std keeps
+# process-lifetime allocations). show-leak-kinds must match: cargo-valgrind
+# treats any reported leak XML as failure. See:
+# https://valgrind.org/docs/manual/faq.html#faq.deflost
+# cargo-valgrind still applies its Rust std suppressions; project ones live
+# in valgrind.supp.
+VALGRINDFLAGS := --leak-check=full --show-leak-kinds=definite,indirect,possible --errors-for-leak-kinds=definite,indirect,possible --suppressions=$(CURDIR)/valgrind.supp
+export VALGRINDFLAGS
+
+all: lint unit-test test release
 
 clean:
 	cargo clean
@@ -15,13 +26,23 @@ release:
 deb: test
 	cargo deb
 
-unit-test:
-	cargo test --release
+ensure-cargo-valgrind:
+	@if ! cargo valgrind --help >/dev/null 2>&1; then \
+		echo "Installing cargo-valgrind $(CARGO_VALGRIND_VERSION) (--locked)..."; \
+		cargo install cargo-valgrind --version $(CARGO_VALGRIND_VERSION) --locked; \
+	fi
 
+unit-test: ensure-cargo-valgrind
+	cargo valgrind test
+
+# Prefers precreated sets (see README Integration tests):
+#   nft: crban_test / crban_addrs
+#   ipset: crban_test (plain) and crban_test_timeout (timeout 5; name = ${CRBAN_TEST_IPSET}_timeout)
 test:
 	sudo env "PATH=$(PATH)" "HOME=$(HOME)" \
 		CRBAN_TEST_NFT_TABLE=crban_test \
 		CRBAN_TEST_NFT_SET=crban_addrs \
+		CRBAN_TEST_IPSET=crban_test \
 		CRBAN_TEST_JOURNAL_UNIT=systemd-journald.service \
 		cargo test --features integration
 

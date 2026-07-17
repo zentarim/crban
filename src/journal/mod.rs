@@ -2,14 +2,15 @@
 
 mod ffi;
 
-use std::ffi::CString;
+use crate::workflow::{JournalBackend, JournalError};
+use std::ffi::{CStr, CString, c_int};
 use std::io;
 use std::os::raw::c_void;
 use std::ptr;
-
-use crate::workflow::{JournalBackend, JournalError};
+use thiserror::Error;
 
 const MESSAGE_PREFIX: &[u8] = b"MESSAGE=";
+const MESSAGE_FIELD_NAME: &CStr = c"MESSAGE";
 
 /// Live journal backend over libsystemd.
 #[derive(Clone, Copy, Debug, Default)]
@@ -31,75 +32,109 @@ impl JournalBackend for SystemJournal {
     ) -> Result<Vec<String>, JournalError> {
         let match_field = unit_match_cstring(unit)?;
         let (start_usec, end_usec) = window_usec_bounds(now, window_secs);
+        let journal = journal_open()?;
+        journal.add_match(match_field.to_str().unwrap(), start_usec)?;
+        let mut out = Vec::new();
+        while journal.next()? {
+            let usec = journal.get_realtime_usec()?;
+            if usec > end_usec {
+                break;
+            }
+            if let Ok(msg) = journal.get_data() {
+                out.push(msg);
+            }
+        }
+        Ok(out)
+    }
+}
 
-        // SAFETY: open/close and journal cursor APIs follow libsystemd lifecycle.
+struct Journal(*mut ffi::sd_journal);
+
+impl Journal {
+    pub fn add_match(&self, match_field: &str, start_usec: u64) -> Result<(), JournalError> {
+        let field_ptr = match_field.as_ptr().cast::<c_void>();
+        let rc = unsafe { ffi::sd_journal_add_match(self.0, field_ptr, 0) };
+        if rc < 0 {
+            return Err(sd_err("sd_journal_add_match", rc));
+        }
+        let rc = unsafe { ffi::sd_journal_seek_realtime_usec(self.0, start_usec) };
+        if rc < 0 {
+            return Err(sd_err("sd_journal_seek_realtime_usec", rc));
+        }
+        Ok(())
+    }
+
+    fn next(&self) -> Result<bool, JournalError> {
+        let rc = unsafe { ffi::sd_journal_next(self.0) };
+        if rc < 0 {
+            Err(sd_err("sd_journal_next", rc))
+        } else {
+            Ok(rc > 0)
+        }
+    }
+
+    fn get_realtime_usec(&self) -> Result<u64, JournalError> {
+        let mut usec: u64 = 0;
+        let rc = unsafe { ffi::sd_journal_get_realtime_usec(self.0, &mut usec) };
+        if rc < 0 {
+            Err(sd_err("sd_journal_get_realtime_usec", rc))
+        } else {
+            Ok(usec)
+        }
+    }
+    pub fn get_data(&self) -> Result<String, MessageReadFailure> {
+        let mut data: *const c_void = ptr::null();
+        let mut len: usize = 0;
+        let rc = unsafe {
+            ffi::sd_journal_get_data(self.0, MESSAGE_FIELD_NAME.as_ptr(), &mut data, &mut len)
+        };
+        if rc == -libc::ENOENT {
+            return Err(MessageReadFailure::Empty);
+        }
+        if rc < 0 {
+            return Err(MessageReadFailure::UnknownReadError(rc));
+        }
+        if data.is_null() || len == 0 {
+            return Err(MessageReadFailure::Empty);
+        }
+        let bytes = unsafe { std::slice::from_raw_parts(data.cast::<u8>(), len) };
+        if let Some(rest) = message_payload(bytes) {
+            Ok(rest.to_owned())
+        } else {
+            Err(MessageReadFailure::NoMessageField)
+        }
+    }
+}
+
+#[derive(Debug, Error)]
+enum MessageReadFailure {
+    #[error("No Message Field")]
+    NoMessageField,
+
+    #[error("Empty")]
+    Empty,
+
+    #[error("Unknown Read Error: {0}")]
+    UnknownReadError(c_int),
+}
+
+fn journal_open() -> Result<Journal, JournalError> {
+    let mut journal: *mut ffi::sd_journal = ptr::null_mut();
+    let flags = (ffi::SD_JOURNAL_LOCAL_ONLY | ffi::SD_JOURNAL_SYSTEM) as i32;
+    let rc = unsafe { ffi::sd_journal_open(&mut journal, flags) };
+    if rc < 0 {
+        return Err(sd_err("sd_journal_open", rc));
+    }
+    if journal.is_null() {
+        return Err(JournalError("sd_journal_open returned null".into()));
+    }
+    Ok(Journal(journal))
+}
+
+impl Drop for Journal {
+    fn drop(&mut self) {
         unsafe {
-            let mut journal: *mut ffi::sd_journal = ptr::null_mut();
-            let flags = (ffi::SD_JOURNAL_LOCAL_ONLY | ffi::SD_JOURNAL_SYSTEM) as i32;
-            let rc = ffi::sd_journal_open(&mut journal, flags);
-            if rc < 0 {
-                return Err(sd_err("sd_journal_open", rc));
-            }
-            if journal.is_null() {
-                return Err(JournalError("sd_journal_open returned null".into()));
-            }
-
-            let result = (|| {
-                let rc =
-                    ffi::sd_journal_add_match(journal, match_field.as_ptr().cast::<c_void>(), 0);
-                if rc < 0 {
-                    return Err(sd_err("sd_journal_add_match", rc));
-                }
-
-                let rc = ffi::sd_journal_seek_realtime_usec(journal, start_usec);
-                if rc < 0 {
-                    return Err(sd_err("sd_journal_seek_realtime_usec", rc));
-                }
-
-                let mut out = Vec::new();
-                loop {
-                    let step = ffi::sd_journal_next(journal);
-                    if step == 0 {
-                        break;
-                    }
-                    if step < 0 {
-                        return Err(sd_err("sd_journal_next", step));
-                    }
-
-                    let mut usec: u64 = 0;
-                    let rc = ffi::sd_journal_get_realtime_usec(journal, &mut usec);
-                    if rc < 0 {
-                        return Err(sd_err("sd_journal_get_realtime_usec", rc));
-                    }
-                    if usec > end_usec {
-                        break;
-                    }
-
-                    let mut data: *const c_void = ptr::null();
-                    let mut len: usize = 0;
-                    let rc =
-                        ffi::sd_journal_get_data(journal, c"MESSAGE".as_ptr(), &mut data, &mut len);
-                    if rc == -libc::ENOENT {
-                        // Entry has no MESSAGE field; skip.
-                        continue;
-                    }
-                    if rc < 0 {
-                        return Err(sd_err("sd_journal_get_data", rc));
-                    }
-                    if data.is_null() || len == 0 {
-                        continue;
-                    }
-
-                    let bytes = std::slice::from_raw_parts(data.cast::<u8>(), len);
-                    if let Some(msg) = message_payload(bytes) {
-                        out.push(msg.to_owned());
-                    }
-                }
-                Ok(out)
-            })();
-
-            ffi::sd_journal_close(journal);
-            result
+            ffi::sd_journal_close(self.0);
         }
     }
 }

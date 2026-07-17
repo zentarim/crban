@@ -1,23 +1,31 @@
 # crban
 
-A systemd-timer-driven ban runner that reads journal lines, counts IPv4 matches, and adds or removes addresses from nftables sets.
+A systemd-timer-driven ban runner that reads journal lines, counts IPv4 matches, and adds or removes addresses from Ban Sets (nftables or ipset).
 
 ## Language
 
+**Ban Set**:
+The operator-owned collection of banned IPv4 addresses that crban mutates for an Instance. Realized as either an Nft Set or an Ipset; crban never creates it.
+_Avoid_: deny list (as a config field name), jail set
+
 **Nft Set**:
-A named nftables set in the IPv4 (`ip`) family, identified by table name plus set name, that holds banned IPv4 addresses as elements. Family is fixed to `ip`; only table and set names are configurable.
-_Avoid_: ipset, iptables set, deny list (as a config field name)
+The nftables realization of a Ban Set: a named set in the IPv4 (`ip`) family, identified by table name plus set name. Family is fixed to `ip`; only table and set names are configurable.
+_Avoid_: using “Nft Set” when the Instance uses Ipset
+
+**Ipset**:
+The ipset realization of a Ban Set: a named IPv4 `hash:ip` / `family inet` set without timeout, counters, or skbinfo, identified by set name alone. Used with operator-owned iptables (or equivalent) match rules.
+_Avoid_: using “Ipset” when the Instance uses an Nft Set; calling the Ban Set itself “ipset” in shared workflow language
 
 **Element**:
-A single IPv4 address present in an Nft Set.
+A single IPv4 address present in a Ban Set.
 _Avoid_: ipset entry, iptables rule (for the banned address itself)
 
 **Ban**:
-The act of adding an IPv4 as an Element to the configured Nft Set, incrementing `violations_count` by one, and setting Ban Clock from Ban Duration — only when the address is not already banned (`ban_clock > now` is false). Within a single run, an address is Banned at most once. If the Element is already present in the Nft Set, Ban still proceeds to update the Ban Ledger. The Nft Set is updated before the Ban Ledger; concurrent runs of the same Instance are file-locked.
+The act of adding an IPv4 as an Element to the configured Ban Set, incrementing `violations_count` by one, and setting Ban Clock from Ban Duration — only when the address is not already banned (`ban_clock > now` is false). Within a single run, an address is Banned at most once. If the Element is already present in the Ban Set, Ban still proceeds to update the Ban Ledger. The Ban Set is updated before the Ban Ledger; concurrent runs of the same Instance are file-locked.
 _Avoid_: block, deny, jail (unless later scoped as a synonym)
 
 **Unban**:
-The act of removing an IPv4 Element from the Nft Set and recording Unban History by setting Ban Clock to `-now` (wall time of the Unban). If the Element is already absent from the Nft Set, Unban still writes that history in the Ban Ledger. Expired bans are processed at the start of each run, before any Ban.
+The act of removing an IPv4 Element from the Ban Set and recording Unban History by setting Ban Clock to `-now` (wall time of the Unban). If the Element is already absent from the Ban Set, Unban still writes that history in the Ban Ledger. Expired bans are processed at the start of each run, before any Ban.
 _Avoid_: release, expire (as the verb for the action)
 
 **Ban Clock**:
@@ -29,7 +37,7 @@ A Ban Clock value strictly less than zero: the negated Unix seconds of the last 
 _Avoid_: cleared ban, ban_clock = 0 (as the history marker)
 
 **Instance**:
-A named ban pipeline: one journal unit, one regexp, one Nft Set target, one occurrence threshold, one ban-duration formula, and one SQLite table named after the Instance. The name matches `^[A-Za-z_][A-Za-z0-9_]*$` and is at most 64 characters.
+A named ban pipeline: one journal unit, one regexp, one Ban Set target (Nft Set or Ipset), one occurrence threshold, one ban-duration formula, and one SQLite table named after the Instance. The name matches `^[A-Za-z_][A-Za-z0-9_]*$` and is at most 64 characters.
 _Avoid_: jail, filter, service (when meaning this config unit)
 
 **IPv4 Address**:
@@ -61,5 +69,5 @@ A Ban Ledger row whose Ban Clock is strictly positive (`ban_clock > 0`): either 
 _Avoid_: currently banned (when meaning any positive Ban Clock), banned (as the name for this broader set)
 
 **Sync**:
-The act of Unbanning expired Active Bans, then ensuring each currently banned IPv4 Address (`ban_clock > now`) has an Element in the Nft Set, without changing Ban Clock or `violations_count` for those still-banned addresses. Not a Ban: no Violation increment and no Ban Duration rewrite. Element adds are idempotent (already present is success). Elements present in the Nft Set with no currently banned Ban Ledger row are left alone. Sync-only: the timer `exec` run does not repair missing Elements for currently banned addresses. Same per-Instance exclusive lock as other Instance runs.
+The act of Unbanning expired Active Bans, then ensuring each currently banned IPv4 Address (`ban_clock > now`) has an Element in the Ban Set, without changing Ban Clock or `violations_count` for those still-banned addresses. Not a Ban: no Violation increment and no Ban Duration rewrite. Element adds are idempotent (already present is success). Elements present in the Ban Set with no currently banned Ban Ledger row are left alone. Sync-only: the timer `exec` run does not repair missing Elements for currently banned addresses. Same per-Instance exclusive lock as other Instance runs.
 _Avoid_: reconcile (as the public command name), repair, restore bans (when meaning this command)

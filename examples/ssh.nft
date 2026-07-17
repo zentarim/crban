@@ -1,5 +1,5 @@
 #!/usr/sbin/nft -f
-# Example nftables objects for the ssh Instance (matches examples/ssh.toml).
+# Example nftables objects for the ssh Instance (matches examples/ssh-nft.toml).
 #
 # Creates:
 #   table ip filter
