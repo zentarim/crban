@@ -74,7 +74,9 @@ jobs:
         uses: dtolnay/rust-toolchain@1.97.0
 
       - name: Install cargo-deb
-        run: cargo install cargo-deb --locked
+        # Keep version in sync with docker/Dockerfile.deb CARGO_DEB_VERSION
+        # and README native install (and docker/build-deb.sh default).
+        run: cargo install cargo-deb --version 3.7.0 --locked
 
       - name: Build .deb
         run: cargo deb
