@@ -1,6 +1,9 @@
 //! Safe nftables set Element wrapper over libnftnl / libmnl (SPEC §7, ADR-0001/0004).
 
 pub(crate) mod ffi;
+mod nftnl_set;
+
+use nftnl_set::{NftnlSet, NftnlSetElem, elem_key_ipv4};
 
 use std::collections::HashSet;
 use std::ffi::{CString, c_void};
@@ -60,10 +63,9 @@ impl BanSetBackend for NftTables {
         let mut buf = vec![0u8; SOCKET_BUF_SIZE];
         let seq = next_seq();
 
-        // SAFETY: set object is allocated, configured, built into `buf`, then freed
-        // before any further use of the pointer.
+        // SAFETY: set object is built into `buf`; RAII drops it before further use.
         unsafe {
-            let s = alloc_set(&self.table, &self.set)?;
+            let mut s = alloc_set(&self.table, &self.set)?;
             let nlh = ffi::nftnl_nlmsg_build_hdr(
                 buf.as_mut_ptr().cast(),
                 ffi::NFT_MSG_GETSET as u16,
@@ -72,11 +74,9 @@ impl BanSetBackend for NftTables {
                 seq,
             );
             if nlh.is_null() {
-                ffi::nftnl_set_free(s);
                 return Err(BanSetError("nftnl_nlmsg_build_hdr failed".into()));
             }
-            ffi::nftnl_set_nlmsg_build_payload(nlh, s);
-            ffi::nftnl_set_free(s);
+            s.write_into(nlh);
 
             send_and_ack(&mut nl, &buf, nlh, seq, "resolve set", None)?;
         }
@@ -165,9 +165,9 @@ fn list_elements_dump(table: &CString, set: &CString) -> Result<HashSet<u32>, Ba
         err: None,
     };
 
-    // SAFETY: set is built into `buf` then freed; dump callback only reads nlh.
+    // SAFETY: set is built into `buf`; dump callback only reads nlh.
     unsafe {
-        let s = alloc_set(table, set)?;
+        let mut s = alloc_set(table, set)?;
         let nlh = ffi::nftnl_nlmsg_build_hdr(
             buf.as_mut_ptr().cast(),
             ffi::NFT_MSG_GETSETELEM as u16,
@@ -176,11 +176,9 @@ fn list_elements_dump(table: &CString, set: &CString) -> Result<HashSet<u32>, Ba
             seq,
         );
         if nlh.is_null() {
-            ffi::nftnl_set_free(s);
             return Err(BanSetError("nftnl_nlmsg_build_hdr failed".into()));
         }
-        ffi::nftnl_set_elems_nlmsg_build_payload(nlh, s);
-        ffi::nftnl_set_free(s);
+        s.write_elements(nlh);
 
         let len = (*nlh).nlmsg_len as usize;
         nl.sendto(&buf[..len])
@@ -222,23 +220,21 @@ fn list_elements_dump(table: &CString, set: &CString) -> Result<HashSet<u32>, Ba
 unsafe extern "C" fn dump_set_cb(nlh: *const ffi::nlmsghdr, data: *mut c_void) -> i32 {
     // SAFETY: `data` is `&mut DumpCtx` for the duration of mnl_cb_run.
     let ctx = unsafe { &mut *data.cast::<DumpCtx>() };
-    unsafe {
-        let s = ffi::nftnl_set_alloc();
-        if s.is_null() {
+    let mut s = match NftnlSet::alloc() {
+        Ok(s) => s,
+        Err(_) => {
             ctx.err = Some("nftnl_set_alloc failed during dump".into());
             return -1;
         }
-        if ffi::nftnl_set_elems_nlmsg_parse(nlh, s) < 0 {
-            ffi::nftnl_set_free(s);
-            // Non-element messages (e.g. DONE) — ignore.
-            return MNL_CB_OK;
-        }
-        let rc = ffi::nftnl_set_elem_foreach(s, Some(collect_elem_cb), (&raw mut ctx.ips).cast());
-        ffi::nftnl_set_free(s);
-        if rc < 0 {
-            ctx.err = Some("nftnl_set_elem_foreach failed".into());
-            return -1;
-        }
+    };
+    if s.parse_elems(nlh) < 0 {
+        // Non-element messages (e.g. DONE) — ignore.
+        return MNL_CB_OK;
+    }
+    let rc = s.foreach(Some(collect_elem_cb), (&raw mut ctx.ips).cast());
+    if rc < 0 {
+        ctx.err = Some("nftnl_set_elem_foreach failed".into());
+        return -1;
     }
     MNL_CB_OK
 }
@@ -249,14 +245,7 @@ unsafe extern "C" fn collect_elem_cb(
 ) -> libc::c_int {
     // SAFETY: `data` is `&mut HashSet<u32>`; `e` is a live set element from foreach.
     let ips = unsafe { &mut *data.cast::<HashSet<u32>>() };
-    unsafe {
-        let mut len = 0u32;
-        let key = ffi::nftnl_set_elem_get(e, ffi::NFTNL_SET_ELEM_KEY as u16, &mut len);
-        if key.is_null() || len != 4 {
-            return 0;
-        }
-        let bytes = std::slice::from_raw_parts(key.cast::<u8>(), 4);
-        let ip = u32::from_be_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]);
+    if let Some(ip) = unsafe { elem_key_ipv4(e) } {
         ips.insert(ip);
     }
     0
@@ -275,31 +264,16 @@ fn elem_op(
     let mut buf = vec![0u8; SOCKET_BUF_SIZE];
     let mut seq = next_seq();
 
-    // SAFETY: batch buffer owns the messages; set/elem are freed before ACK wait.
+    // SAFETY: batch buffer owns the messages; set/elem are dropped before ACK wait.
     unsafe {
-        let s = alloc_set(table, set)?;
-        let e = ffi::nftnl_set_elem_alloc();
-        if e.is_null() {
-            ffi::nftnl_set_free(s);
-            return Err(BanSetError("nftnl_set_elem_alloc failed".into()));
-        }
+        let mut s = alloc_set(table, set)?;
+        let mut e = NftnlSetElem::alloc()?;
         let key = ipv4_key_bytes(ipv4);
-        if ffi::nftnl_set_elem_set(
-            e,
-            ffi::NFTNL_SET_ELEM_KEY as u16,
-            key.as_ptr().cast::<c_void>(),
-            key.len() as u32,
-        ) < 0
-        {
-            ffi::nftnl_set_elem_free(e);
-            ffi::nftnl_set_free(s);
-            return Err(BanSetError("nftnl_set_elem_set KEY failed".into()));
-        }
-        ffi::nftnl_set_elem_add(s, e);
+        e.set(ffi::NFTNL_SET_ELEM_KEY as u16, &key)?;
+        s.add_elem(e);
 
         let batch = ffi::mnl_nlmsg_batch_start(buf.as_mut_ptr().cast(), buf.len());
         if batch.is_null() {
-            ffi::nftnl_set_free(s);
             return Err(BanSetError("mnl_nlmsg_batch_start failed".into()));
         }
 
@@ -307,7 +281,6 @@ fn elem_op(
         seq = seq.wrapping_add(1);
         if !ffi::mnl_nlmsg_batch_next(batch) {
             ffi::mnl_nlmsg_batch_stop(batch);
-            ffi::nftnl_set_free(s);
             return Err(BanSetError("nft batch full after begin".into()));
         }
 
@@ -321,11 +294,9 @@ fn elem_op(
         seq = seq.wrapping_add(1);
         if nlh.is_null() {
             ffi::mnl_nlmsg_batch_stop(batch);
-            ffi::nftnl_set_free(s);
             return Err(BanSetError("nftnl_nlmsg_build_hdr failed".into()));
         }
-        ffi::nftnl_set_elems_nlmsg_build_payload(nlh, s);
-        ffi::nftnl_set_free(s);
+        s.write_elements(nlh);
         if !ffi::mnl_nlmsg_batch_next(batch) {
             ffi::mnl_nlmsg_batch_stop(batch);
             return Err(BanSetError("nft batch full after setelem".into()));
@@ -349,24 +320,12 @@ fn elem_op(
     }
 }
 
-/// SAFETY: `table`/`set` must outlive the returned set until `nftnl_set_free`.
-unsafe fn alloc_set(table: &CString, set: &CString) -> Result<*mut ffi::nftnl_set, BanSetError> {
-    unsafe {
-        let s = ffi::nftnl_set_alloc();
-        if s.is_null() {
-            return Err(BanSetError("nftnl_set_alloc failed".into()));
-        }
-        ffi::nftnl_set_set_u32(s, ffi::NFTNL_SET_FAMILY as u16, u32::from(FAMILY));
-        if ffi::nftnl_set_set_str(s, ffi::NFTNL_SET_TABLE as u16, table.as_ptr()) < 0 {
-            ffi::nftnl_set_free(s);
-            return Err(BanSetError("nftnl_set_set_str TABLE failed".into()));
-        }
-        if ffi::nftnl_set_set_str(s, ffi::NFTNL_SET_NAME as u16, set.as_ptr()) < 0 {
-            ffi::nftnl_set_free(s);
-            return Err(BanSetError("nftnl_set_set_str NAME failed".into()));
-        }
-        Ok(s)
-    }
+fn alloc_set(table: &CString, set: &CString) -> Result<NftnlSet, BanSetError> {
+    let mut s = NftnlSet::alloc()?;
+    s.set_u32(ffi::NFTNL_SET_FAMILY as u16, u32::from(FAMILY));
+    s.set_str(ffi::NFTNL_SET_TABLE as u16, table)?;
+    s.set_str(ffi::NFTNL_SET_NAME as u16, set)?;
+    Ok(s)
 }
 
 /// SAFETY: `nlh` is built at the start of `buf`; `(*nlh).nlmsg_len` must be `<= buf.len()`.
