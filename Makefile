@@ -27,6 +27,8 @@ deb: test
 	cargo deb
 
 # Suite-matched .deb via Docker (default ubuntu:26.04). Does not run tests.
+# Set PLATFORM for cross-arch builds (e.g. PLATFORM=linux/arm64 for Pi).
+# Example: make docker-deb BASE_IMAGE=debian:trixie PLATFORM=linux/arm64
 BASE_IMAGE ?= ubuntu:26.04
 
 docker-deb:

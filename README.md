@@ -176,8 +176,22 @@ matching CI):
 # artifact: target/debian/crban_*.deb
 ```
 
+**Raspberry Pi / arm64** (Debian trixie or RPi OS trixie-class target; install
+the resulting `.deb` on a matching trixie host):
+
+```bash
+PLATFORM=linux/arm64 ./docker/build-deb.sh debian:trixie
+# or: make docker-deb BASE_IMAGE=debian:trixie PLATFORM=linux/arm64
+```
+
+On an amd64 host this cross-build needs Docker Buildx plus qemu/binfmt
+(`docker run --privileged --rm tonistiigi/binfmt --install all` is one common
+setup). Emulated arm64 builds are slow. With `PLATFORM` unset, the script uses
+the host architecture. amd64 and arm64 artifacts can coexist under
+`target/debian/` (stale cleanup is arch-scoped).
+
 Default and CI: `ubuntu:26.04`. Other tags (`ubuntu:24.04`, `ubuntu:22.04`,
-`debian:bookworm`) are optional suite targets — best-effort, not required for
+`debian:bookworm`, `debian:trixie`) are optional suite targets — best-effort, not required for
 every change. If `docker pull`/`build` cannot resolve `ubuntu:26.04`, the tag
 may be missing on your registry (Hub lag or mirror); CI’s `ubuntu-26.04`
 runner image is separate from Docker Hub. The Docker path packages a release
