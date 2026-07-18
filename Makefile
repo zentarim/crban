@@ -26,6 +26,12 @@ release:
 deb: test
 	cargo deb
 
+# Suite-matched .deb via Docker (default ubuntu:26.04). Does not run tests.
+BASE_IMAGE ?= ubuntu:26.04
+
+docker-deb:
+	./docker/build-deb.sh "$(BASE_IMAGE)"
+
 ensure-cargo-valgrind:
 	@if ! cargo valgrind --help >/dev/null 2>&1; then \
 		echo "Installing cargo-valgrind $(CARGO_VALGRIND_VERSION) (--locked)..."; \

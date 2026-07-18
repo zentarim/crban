@@ -1,0 +1,9 @@
+# Keep the deb builder context small and free of local junk.
+.git/
+.github/
+.idea/
+target/
+tmp/
+**/*.swp
+**/*~
+*.deb
