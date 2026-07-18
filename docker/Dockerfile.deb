@@ -43,6 +43,8 @@ WORKDIR /src
 COPY . .
 
 # Package only; host/CI run the privileged test suite.
-RUN cargo deb -j "${CARGO_BUILD_JOBS}" \
+# cargo-deb does not take -j itself; pass it through to cargo after --.
+# CARGO_BUILD_JOBS is also set in ENV for any nested cargo invocations.
+RUN cargo deb -- -j "${CARGO_BUILD_JOBS}" \
     && mkdir -p /out \
     && cp -a target/debian/*.deb /out/
