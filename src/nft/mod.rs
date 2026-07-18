@@ -10,6 +10,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use libc::{EEXIST, ENOENT};
 
+use crate::nl_socket::{NLSocket, open_netfilter_socket};
 use crate::workflow::{BanSetBackend, BanSetError};
 
 /// Netlink receive / batch buffer size (upper bound of `MNL_SOCKET_BUFFER_SIZE`).
@@ -55,31 +56,30 @@ impl NftTables {
 
 impl BanSetBackend for NftTables {
     fn resolve(&mut self) -> Result<(), BanSetError> {
-        with_nl_socket(|nl, portid| {
-            let mut buf = vec![0u8; SOCKET_BUF_SIZE];
-            let seq = next_seq();
+        let mut nl = open_netfilter_socket()?;
+        let mut buf = vec![0u8; SOCKET_BUF_SIZE];
+        let seq = next_seq();
 
-            // SAFETY: set object is allocated, configured, built into `buf`, then freed
-            // before any further use of the pointer.
-            unsafe {
-                let s = alloc_set(&self.table, &self.set)?;
-                let nlh = ffi::nftnl_nlmsg_build_hdr(
-                    buf.as_mut_ptr().cast(),
-                    ffi::NFT_MSG_GETSET as u16,
-                    FAMILY,
-                    (ffi::NLM_F_ACK) as u16,
-                    seq,
-                );
-                if nlh.is_null() {
-                    ffi::nftnl_set_free(s);
-                    return Err(BanSetError("nftnl_nlmsg_build_hdr failed".into()));
-                }
-                ffi::nftnl_set_nlmsg_build_payload(nlh, s);
+        // SAFETY: set object is allocated, configured, built into `buf`, then freed
+        // before any further use of the pointer.
+        unsafe {
+            let s = alloc_set(&self.table, &self.set)?;
+            let nlh = ffi::nftnl_nlmsg_build_hdr(
+                buf.as_mut_ptr().cast(),
+                ffi::NFT_MSG_GETSET as u16,
+                FAMILY,
+                (ffi::NLM_F_ACK) as u16,
+                seq,
+            );
+            if nlh.is_null() {
                 ffi::nftnl_set_free(s);
-
-                send_and_ack(nl, portid, nlh, seq, "resolve set", None)
+                return Err(BanSetError("nftnl_nlmsg_build_hdr failed".into()));
             }
-        })?;
+            ffi::nftnl_set_nlmsg_build_payload(nlh, s);
+            ffi::nftnl_set_free(s);
+
+            send_and_ack(&mut nl, &buf, nlh, seq, "resolve set", None)?;
+        }
 
         self.resolved = true;
         Ok(())
@@ -157,72 +157,66 @@ struct DumpCtx {
 }
 
 fn list_elements_dump(table: &CString, set: &CString) -> Result<HashSet<u32>, BanSetError> {
-    with_nl_socket(|nl, portid| {
-        let mut buf = vec![0u8; SOCKET_BUF_SIZE];
-        let seq = next_seq();
-        let mut ctx = DumpCtx {
-            ips: HashSet::new(),
-            err: None,
-        };
+    let mut nl = open_netfilter_socket()?;
+    let mut buf = vec![0u8; SOCKET_BUF_SIZE];
+    let seq = next_seq();
+    let mut ctx = DumpCtx {
+        ips: HashSet::new(),
+        err: None,
+    };
 
-        // SAFETY: set is built into `buf` then freed; dump callback only reads nlh.
-        unsafe {
-            let s = alloc_set(table, set)?;
-            let nlh = ffi::nftnl_nlmsg_build_hdr(
-                buf.as_mut_ptr().cast(),
-                ffi::NFT_MSG_GETSETELEM as u16,
-                FAMILY,
-                (ffi::NLM_F_DUMP | ffi::NLM_F_ACK) as u16,
-                seq,
-            );
-            if nlh.is_null() {
-                ffi::nftnl_set_free(s);
-                return Err(BanSetError("nftnl_nlmsg_build_hdr failed".into()));
-            }
-            ffi::nftnl_set_elems_nlmsg_build_payload(nlh, s);
+    // SAFETY: set is built into `buf` then freed; dump callback only reads nlh.
+    unsafe {
+        let s = alloc_set(table, set)?;
+        let nlh = ffi::nftnl_nlmsg_build_hdr(
+            buf.as_mut_ptr().cast(),
+            ffi::NFT_MSG_GETSETELEM as u16,
+            FAMILY,
+            (ffi::NLM_F_DUMP | ffi::NLM_F_ACK) as u16,
+            seq,
+        );
+        if nlh.is_null() {
             ffi::nftnl_set_free(s);
-
-            let len = (*nlh).nlmsg_len as usize;
-            if ffi::mnl_socket_sendto(nl, nlh.cast(), len) < 0 {
-                return Err(BanSetError(format!(
-                    "list elements: sendto: {}",
-                    io::Error::last_os_error()
-                )));
-            }
-
-            let mut ret = ffi::mnl_socket_recvfrom(nl, buf.as_mut_ptr().cast(), buf.len());
-            while ret > 0 {
-                let status = ffi::mnl_cb_run(
-                    buf.as_ptr().cast(),
-                    ret as usize,
-                    seq,
-                    portid,
-                    Some(dump_set_cb),
-                    (&raw mut ctx).cast(),
-                );
-                if status < 0 {
-                    let os_errno = io::Error::last_os_error().raw_os_error().unwrap_or(1);
-                    map_mnl_status("list elements", status, os_errno, None)?;
-                    break;
-                }
-                if status == 0 {
-                    break;
-                }
-                ret = ffi::mnl_socket_recvfrom(nl, buf.as_mut_ptr().cast(), buf.len());
-            }
-            if ret < 0 {
-                return Err(BanSetError(format!(
-                    "list elements: recvfrom: {}",
-                    io::Error::last_os_error()
-                )));
-            }
+            return Err(BanSetError("nftnl_nlmsg_build_hdr failed".into()));
         }
+        ffi::nftnl_set_elems_nlmsg_build_payload(nlh, s);
+        ffi::nftnl_set_free(s);
 
-        if let Some(err) = ctx.err {
-            return Err(BanSetError(err));
+        let len = (*nlh).nlmsg_len as usize;
+        nl.sendto(&buf[..len])
+            .map_err(|e| BanSetError(format!("list elements: {e}")))?;
+
+        let portid = nl.obtain_portid();
+        let mut ret = nl
+            .recvfrom(&mut buf)
+            .map_err(|e| BanSetError(format!("list elements: {e}")))?;
+        while ret > 0 {
+            let status = ffi::mnl_cb_run(
+                buf.as_ptr().cast(),
+                ret,
+                seq,
+                portid,
+                Some(dump_set_cb),
+                (&raw mut ctx).cast(),
+            );
+            if status < 0 {
+                let os_errno = io::Error::last_os_error().raw_os_error().unwrap_or(1);
+                map_mnl_status("list elements", status, os_errno, None)?;
+                break;
+            }
+            if status == 0 {
+                break;
+            }
+            ret = nl
+                .recvfrom(&mut buf)
+                .map_err(|e| BanSetError(format!("list elements: {e}")))?;
         }
-        Ok(ctx.ips)
-    })
+    }
+
+    if let Some(err) = ctx.err {
+        return Err(BanSetError(err));
+    }
+    Ok(ctx.ips)
 }
 
 unsafe extern "C" fn dump_set_cb(nlh: *const ffi::nlmsghdr, data: *mut c_void) -> i32 {
@@ -277,109 +271,81 @@ fn elem_op(
     op: &str,
     idempotent: Option<i32>,
 ) -> Result<(), BanSetError> {
-    with_nl_socket(|nl, portid| {
-        let mut buf = vec![0u8; SOCKET_BUF_SIZE];
-        let mut seq = next_seq();
+    let mut nl = open_netfilter_socket()?;
+    let mut buf = vec![0u8; SOCKET_BUF_SIZE];
+    let mut seq = next_seq();
 
-        // SAFETY: batch buffer owns the messages; set/elem are freed before ACK wait.
-        unsafe {
-            let s = alloc_set(table, set)?;
-            let e = ffi::nftnl_set_elem_alloc();
-            if e.is_null() {
-                ffi::nftnl_set_free(s);
-                return Err(BanSetError("nftnl_set_elem_alloc failed".into()));
-            }
-            let key = ipv4_key_bytes(ipv4);
-            if ffi::nftnl_set_elem_set(
-                e,
-                ffi::NFTNL_SET_ELEM_KEY as u16,
-                key.as_ptr().cast::<c_void>(),
-                key.len() as u32,
-            ) < 0
-            {
-                ffi::nftnl_set_elem_free(e);
-                ffi::nftnl_set_free(s);
-                return Err(BanSetError("nftnl_set_elem_set KEY failed".into()));
-            }
-            ffi::nftnl_set_elem_add(s, e);
-
-            let batch = ffi::mnl_nlmsg_batch_start(buf.as_mut_ptr().cast(), buf.len());
-            if batch.is_null() {
-                ffi::nftnl_set_free(s);
-                return Err(BanSetError("mnl_nlmsg_batch_start failed".into()));
-            }
-
-            ffi::nftnl_batch_begin(ffi::mnl_nlmsg_batch_current(batch).cast(), seq);
-            seq = seq.wrapping_add(1);
-            if !ffi::mnl_nlmsg_batch_next(batch) {
-                ffi::mnl_nlmsg_batch_stop(batch);
-                ffi::nftnl_set_free(s);
-                return Err(BanSetError("nft batch full after begin".into()));
-            }
-
-            let nlh = ffi::nftnl_nlmsg_build_hdr(
-                ffi::mnl_nlmsg_batch_current(batch).cast(),
-                msg_type,
-                FAMILY,
-                flags,
-                seq,
-            );
-            seq = seq.wrapping_add(1);
-            if nlh.is_null() {
-                ffi::mnl_nlmsg_batch_stop(batch);
-                ffi::nftnl_set_free(s);
-                return Err(BanSetError("nftnl_nlmsg_build_hdr failed".into()));
-            }
-            ffi::nftnl_set_elems_nlmsg_build_payload(nlh, s);
-            ffi::nftnl_set_free(s);
-            if !ffi::mnl_nlmsg_batch_next(batch) {
-                ffi::mnl_nlmsg_batch_stop(batch);
-                return Err(BanSetError("nft batch full after setelem".into()));
-            }
-
-            ffi::nftnl_batch_end(ffi::mnl_nlmsg_batch_current(batch).cast(), seq);
-            if !ffi::mnl_nlmsg_batch_next(batch) {
-                ffi::mnl_nlmsg_batch_stop(batch);
-                return Err(BanSetError("nft batch full after end".into()));
-            }
-
-            let head = ffi::mnl_nlmsg_batch_head(batch);
-            let size = ffi::mnl_nlmsg_batch_size(batch);
-            if ffi::mnl_socket_sendto(nl, head, size) < 0 {
-                let err = io::Error::last_os_error();
-                ffi::mnl_nlmsg_batch_stop(batch);
-                return Err(BanSetError(format!("{op}: sendto: {err}")));
-            }
-            ffi::mnl_nlmsg_batch_stop(batch);
-
-            // Batch ACKs: examples pass seq=0 to skip strict demux.
-            recv_until_done(nl, portid, 0, op, idempotent)
-        }
-    })
-}
-
-fn with_nl_socket<F, T>(f: F) -> Result<T, BanSetError>
-where
-    F: FnOnce(*mut ffi::mnl_socket, u32) -> Result<T, BanSetError>,
-{
-    // SAFETY: open/bind/close follow libmnl socket lifecycle.
+    // SAFETY: batch buffer owns the messages; set/elem are freed before ACK wait.
     unsafe {
-        let nl = ffi::mnl_socket_open(ffi::NETLINK_NETFILTER as i32);
-        if nl.is_null() {
-            return Err(BanSetError(format!(
-                "mnl_socket_open: {}",
-                io::Error::last_os_error()
-            )));
+        let s = alloc_set(table, set)?;
+        let e = ffi::nftnl_set_elem_alloc();
+        if e.is_null() {
+            ffi::nftnl_set_free(s);
+            return Err(BanSetError("nftnl_set_elem_alloc failed".into()));
         }
-        if ffi::mnl_socket_bind(nl, 0, ffi::MNL_SOCKET_AUTOPID as i32) < 0 {
-            let err = io::Error::last_os_error();
-            ffi::mnl_socket_close(nl);
-            return Err(BanSetError(format!("mnl_socket_bind: {err}")));
+        let key = ipv4_key_bytes(ipv4);
+        if ffi::nftnl_set_elem_set(
+            e,
+            ffi::NFTNL_SET_ELEM_KEY as u16,
+            key.as_ptr().cast::<c_void>(),
+            key.len() as u32,
+        ) < 0
+        {
+            ffi::nftnl_set_elem_free(e);
+            ffi::nftnl_set_free(s);
+            return Err(BanSetError("nftnl_set_elem_set KEY failed".into()));
         }
-        let portid = ffi::mnl_socket_get_portid(nl);
-        let result = f(nl, portid);
-        ffi::mnl_socket_close(nl);
-        result
+        ffi::nftnl_set_elem_add(s, e);
+
+        let batch = ffi::mnl_nlmsg_batch_start(buf.as_mut_ptr().cast(), buf.len());
+        if batch.is_null() {
+            ffi::nftnl_set_free(s);
+            return Err(BanSetError("mnl_nlmsg_batch_start failed".into()));
+        }
+
+        ffi::nftnl_batch_begin(ffi::mnl_nlmsg_batch_current(batch).cast(), seq);
+        seq = seq.wrapping_add(1);
+        if !ffi::mnl_nlmsg_batch_next(batch) {
+            ffi::mnl_nlmsg_batch_stop(batch);
+            ffi::nftnl_set_free(s);
+            return Err(BanSetError("nft batch full after begin".into()));
+        }
+
+        let nlh = ffi::nftnl_nlmsg_build_hdr(
+            ffi::mnl_nlmsg_batch_current(batch).cast(),
+            msg_type,
+            FAMILY,
+            flags,
+            seq,
+        );
+        seq = seq.wrapping_add(1);
+        if nlh.is_null() {
+            ffi::mnl_nlmsg_batch_stop(batch);
+            ffi::nftnl_set_free(s);
+            return Err(BanSetError("nftnl_nlmsg_build_hdr failed".into()));
+        }
+        ffi::nftnl_set_elems_nlmsg_build_payload(nlh, s);
+        ffi::nftnl_set_free(s);
+        if !ffi::mnl_nlmsg_batch_next(batch) {
+            ffi::mnl_nlmsg_batch_stop(batch);
+            return Err(BanSetError("nft batch full after setelem".into()));
+        }
+
+        ffi::nftnl_batch_end(ffi::mnl_nlmsg_batch_current(batch).cast(), seq);
+        if !ffi::mnl_nlmsg_batch_next(batch) {
+            ffi::mnl_nlmsg_batch_stop(batch);
+            return Err(BanSetError("nft batch full after end".into()));
+        }
+
+        let size = ffi::mnl_nlmsg_batch_size(batch);
+        if let Err(e) = nl.sendto(&buf[..size]) {
+            ffi::mnl_nlmsg_batch_stop(batch);
+            return Err(BanSetError(format!("{op}: {e}")));
+        }
+        ffi::mnl_nlmsg_batch_stop(batch);
+
+        // Batch ACKs: examples pass seq=0 to skip strict demux.
+        recv_until_done(&mut nl, 0, op, idempotent)
     }
 }
 
@@ -403,10 +369,10 @@ unsafe fn alloc_set(table: &CString, set: &CString) -> Result<*mut ffi::nftnl_se
     }
 }
 
-/// SAFETY: `nlh` points at a complete request in a live buffer; `nl` is bound.
+/// SAFETY: `nlh` is built at the start of `buf`; `(*nlh).nlmsg_len` must be `<= buf.len()`.
 unsafe fn send_and_ack(
-    nl: *mut ffi::mnl_socket,
-    portid: u32,
+    nl: &mut NLSocket,
+    buf: &[u8],
     nlh: *const ffi::nlmsghdr,
     seq: u32,
     op: &str,
@@ -414,47 +380,35 @@ unsafe fn send_and_ack(
 ) -> Result<(), BanSetError> {
     unsafe {
         let len = (*nlh).nlmsg_len as usize;
-        if ffi::mnl_socket_sendto(nl, nlh.cast(), len) < 0 {
-            return Err(BanSetError(format!(
-                "{op}: sendto: {}",
-                io::Error::last_os_error()
-            )));
-        }
-        recv_until_done(nl, portid, seq, op, idempotent)
+        nl.sendto(&buf[..len])
+            .map_err(|e| BanSetError(format!("{op}: {e}")))?;
+        recv_until_done(nl, seq, op, idempotent)
     }
 }
 
 /// SAFETY: `nl` is a bound netlink socket.
 unsafe fn recv_until_done(
-    nl: *mut ffi::mnl_socket,
-    portid: u32,
+    nl: &mut NLSocket,
     seq: u32,
     op: &str,
     idempotent: Option<i32>,
 ) -> Result<(), BanSetError> {
     unsafe {
         let mut buf = vec![0u8; SOCKET_BUF_SIZE];
-        let mut ret = ffi::mnl_socket_recvfrom(nl, buf.as_mut_ptr().cast(), buf.len());
+        let portid = nl.obtain_portid();
+        let mut ret = nl
+            .recvfrom(&mut buf)
+            .map_err(|e| BanSetError(format!("{op}: {e}")))?;
         while ret > 0 {
-            let status = ffi::mnl_cb_run(
-                buf.as_ptr().cast(),
-                ret as usize,
-                seq,
-                portid,
-                None,
-                ptr::null_mut(),
-            );
+            let status =
+                ffi::mnl_cb_run(buf.as_ptr().cast(), ret, seq, portid, None, ptr::null_mut());
             if status <= 0 {
                 let os_errno = io::Error::last_os_error().raw_os_error().unwrap_or(1);
                 return map_mnl_status(op, status, os_errno, idempotent);
             }
-            ret = ffi::mnl_socket_recvfrom(nl, buf.as_mut_ptr().cast(), buf.len());
-        }
-        if ret < 0 {
-            return Err(BanSetError(format!(
-                "{op}: recvfrom: {}",
-                io::Error::last_os_error()
-            )));
+            ret = nl
+                .recvfrom(&mut buf)
+                .map_err(|e| BanSetError(format!("{op}: {e}")))?;
         }
         Ok(())
     }

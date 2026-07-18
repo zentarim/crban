@@ -11,6 +11,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use libc::{EEXIST, ENOENT};
 
 use crate::nft::ffi as mnl;
+use crate::nl_socket::{NLSocket, open_netfilter_socket};
 use crate::workflow::{BanSetBackend, BanSetError};
 
 /// Netlink receive buffer size (upper bound of `MNL_SOCKET_BUFFER_SIZE`).
@@ -149,86 +150,75 @@ struct ListDump {
 }
 
 fn list_dump(name: &CString) -> Result<ListDump, BanSetError> {
-    with_nl_socket(|nl, portid| {
-        let mut buf = vec![0u8; SOCKET_BUF_SIZE];
-        let seq = next_seq();
-        let mut ctx = ListDump {
-            header: ListHeader::default(),
-            members: HashSet::new(),
-            saw_set: false,
-            err: None,
-        };
+    let mut nl = open_netfilter_socket()?;
+    let mut buf = vec![0u8; SOCKET_BUF_SIZE];
+    let seq = next_seq();
+    let mut ctx = ListDump {
+        header: ListHeader::default(),
+        members: HashSet::new(),
+        saw_set: false,
+        err: None,
+    };
 
-        // SAFETY: request is built into `buf`; dump callback only reads nlh.
-        unsafe {
-            let nlh = build_list_request(buf.as_mut_ptr(), buf.len(), name, seq)?;
-            let len = (*nlh).nlmsg_len as usize;
-            if mnl::mnl_socket_sendto(nl, nlh.cast(), len) < 0 {
-                return Err(BanSetError(format!(
-                    "ipset list: sendto: {}",
-                    io::Error::last_os_error()
-                )));
-            }
+    // SAFETY: request is built into `buf`; dump callback only reads nlh.
+    unsafe {
+        let nlh = build_list_request(buf.as_mut_ptr(), buf.len(), name, seq)?;
+        let len = (*nlh).nlmsg_len as usize;
+        nl.sendto(&buf[..len])
+            .map_err(|e| BanSetError(format!("ipset list: {e}")))?;
 
-            let mut ret = mnl::mnl_socket_recvfrom(nl, buf.as_mut_ptr().cast(), buf.len());
-            while ret > 0 {
-                let status = mnl::mnl_cb_run(
-                    buf.as_ptr().cast(),
-                    ret as usize,
-                    seq,
-                    portid,
-                    Some(list_cb),
-                    (&raw mut ctx).cast(),
-                );
-                if status < 0 {
-                    let os_errno = io::Error::last_os_error().raw_os_error().unwrap_or(1);
-                    map_ipset_status("ipset list", status, os_errno, None)?;
-                    break;
-                }
-                if status == 0 {
-                    break;
-                }
-                ret = mnl::mnl_socket_recvfrom(nl, buf.as_mut_ptr().cast(), buf.len());
+        let portid = nl.obtain_portid();
+        let mut ret = nl
+            .recvfrom(&mut buf)
+            .map_err(|e| BanSetError(format!("ipset list: {e}")))?;
+        while ret > 0 {
+            let status = mnl::mnl_cb_run(
+                buf.as_ptr().cast(),
+                ret,
+                seq,
+                portid,
+                Some(list_cb),
+                (&raw mut ctx).cast(),
+            );
+            if status < 0 {
+                let os_errno = io::Error::last_os_error().raw_os_error().unwrap_or(1);
+                map_ipset_status("ipset list", status, os_errno, None)?;
+                break;
             }
-            if ret < 0 {
-                return Err(BanSetError(format!(
-                    "ipset list: recvfrom: {}",
-                    io::Error::last_os_error()
-                )));
+            if status == 0 {
+                break;
             }
+            ret = nl
+                .recvfrom(&mut buf)
+                .map_err(|e| BanSetError(format!("ipset list: {e}")))?;
         }
+    }
 
-        if let Some(err) = ctx.err {
-            return Err(BanSetError(err));
-        }
-        if !ctx.saw_set {
-            return Err(BanSetError(format!(
-                "ipset list: set {:?} not found",
-                name.to_string_lossy()
-            )));
-        }
-        Ok(ctx)
-    })
+    if let Some(err) = ctx.err {
+        return Err(BanSetError(err));
+    }
+    if !ctx.saw_set {
+        return Err(BanSetError(format!(
+            "ipset list: set {:?} not found",
+            name.to_string_lossy()
+        )));
+    }
+    Ok(ctx)
 }
 
 fn elem_op(name: &CString, ipv4: u32, cmd: u16, op: &str, is_add: bool) -> Result<(), BanSetError> {
-    with_nl_socket(|nl, portid| {
-        let mut buf = vec![0u8; SOCKET_BUF_SIZE];
-        let seq = next_seq();
+    let mut nl = open_netfilter_socket()?;
+    let mut buf = vec![0u8; SOCKET_BUF_SIZE];
+    let seq = next_seq();
 
-        // SAFETY: request is built into `buf`; ACK wait uses a fresh recv buffer.
-        unsafe {
-            let nlh = build_elem_request(buf.as_mut_ptr(), buf.len(), name, ipv4, cmd, seq)?;
-            let len = (*nlh).nlmsg_len as usize;
-            if mnl::mnl_socket_sendto(nl, nlh.cast(), len) < 0 {
-                return Err(BanSetError(format!(
-                    "{op}: sendto: {}",
-                    io::Error::last_os_error()
-                )));
-            }
-            recv_until_done(nl, portid, seq, op, is_add)
-        }
-    })
+    // SAFETY: request is built into `buf`; ACK wait uses a fresh recv buffer.
+    unsafe {
+        let nlh = build_elem_request(buf.as_mut_ptr(), buf.len(), name, ipv4, cmd, seq)?;
+        let len = (*nlh).nlmsg_len as usize;
+        nl.sendto(&buf[..len])
+            .map_err(|e| BanSetError(format!("{op}: {e}")))?;
+        recv_until_done(&mut nl, seq, op, is_add)
+    }
 }
 
 /// SAFETY: `buf` must hold at least `buflen` bytes for the LIST request.
@@ -436,62 +426,29 @@ unsafe extern "C" fn list_ip_attr_cb(attr: *const mnl::nlattr, data: *mut c_void
     MNL_CB_OK
 }
 
-fn with_nl_socket<F, T>(f: F) -> Result<T, BanSetError>
-where
-    F: FnOnce(*mut mnl::mnl_socket, u32) -> Result<T, BanSetError>,
-{
-    // SAFETY: open/bind/close follow libmnl socket lifecycle.
-    unsafe {
-        let nl = mnl::mnl_socket_open(mnl::NETLINK_NETFILTER as i32);
-        if nl.is_null() {
-            return Err(BanSetError(format!(
-                "mnl_socket_open: {}",
-                io::Error::last_os_error()
-            )));
-        }
-        if mnl::mnl_socket_bind(nl, 0, mnl::MNL_SOCKET_AUTOPID as i32) < 0 {
-            let err = io::Error::last_os_error();
-            mnl::mnl_socket_close(nl);
-            return Err(BanSetError(format!("mnl_socket_bind: {err}")));
-        }
-        let portid = mnl::mnl_socket_get_portid(nl);
-        let result = f(nl, portid);
-        mnl::mnl_socket_close(nl);
-        result
-    }
-}
-
 /// SAFETY: `nl` is a bound netlink socket.
 unsafe fn recv_until_done(
-    nl: *mut mnl::mnl_socket,
-    portid: u32,
+    nl: &mut NLSocket,
     seq: u32,
     op: &str,
     is_add: bool,
 ) -> Result<(), BanSetError> {
     unsafe {
         let mut buf = vec![0u8; SOCKET_BUF_SIZE];
-        let mut ret = mnl::mnl_socket_recvfrom(nl, buf.as_mut_ptr().cast(), buf.len());
+        let portid = nl.obtain_portid();
+        let mut ret = nl
+            .recvfrom(&mut buf)
+            .map_err(|e| BanSetError(format!("{op}: {e}")))?;
         while ret > 0 {
-            let status = mnl::mnl_cb_run(
-                buf.as_ptr().cast(),
-                ret as usize,
-                seq,
-                portid,
-                None,
-                ptr::null_mut(),
-            );
+            let status =
+                mnl::mnl_cb_run(buf.as_ptr().cast(), ret, seq, portid, None, ptr::null_mut());
             if status <= 0 {
                 let os_errno = io::Error::last_os_error().raw_os_error().unwrap_or(1);
                 return map_ipset_status(op, status, os_errno, Some(is_add));
             }
-            ret = mnl::mnl_socket_recvfrom(nl, buf.as_mut_ptr().cast(), buf.len());
-        }
-        if ret < 0 {
-            return Err(BanSetError(format!(
-                "{op}: recvfrom: {}",
-                io::Error::last_os_error()
-            )));
+            ret = nl
+                .recvfrom(&mut buf)
+                .map_err(|e| BanSetError(format!("{op}: {e}")))?;
         }
         Ok(())
     }

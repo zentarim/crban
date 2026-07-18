@@ -1,4 +1,4 @@
-//! crban library: config, duration, ipv4, lock, Ban Ledger, workflow, nft, ipset, journal, status.
+//! crban library: config, duration, ipv4, lock, Ban Ledger, workflow, nl_socket, nft, ipset, journal, status.
 
 pub mod config;
 pub mod duration;
@@ -8,6 +8,7 @@ pub mod journal;
 pub mod ledger;
 pub mod lock;
 pub mod nft;
+pub mod nl_socket;
 pub mod status;
 pub mod workflow;
 
