@@ -153,13 +153,36 @@ or iptables policy (not after every Ban).
 
 ### Debian package (recommended)
 
-Build an operator `.deb` on (or for) the same OS suite as the target host:
+Build an operator `.deb` on (or for) the same OS suite as the target host.
+Installing a package built on a newer suite onto an older one may fail (glibc /
+linked system libs); that is intentional.
+
+**Native** (host must match the target suite and have the Rust + FFI toolchain):
 
 ```bash
-cargo install cargo-deb
+cargo install cargo-deb --version 3.7.0 --locked   # same pin as CI / Docker builder
 cargo deb
+# or: make deb   # runs the full test suite first
 sudo dpkg -i target/debian/crban_*.deb
 ```
+
+**Docker** (chosen suite; no host Rust/FFI required; default `ubuntu:26.04`,
+matching CI):
+
+```bash
+./docker/build-deb.sh
+./docker/build-deb.sh ubuntu:22.04
+# or: make docker-deb BASE_IMAGE=ubuntu:22.04
+# artifact: target/debian/crban_*.deb
+```
+
+Default and CI: `ubuntu:26.04`. Other tags (`ubuntu:24.04`, `ubuntu:22.04`,
+`debian:bookworm`) are optional suite targets — best-effort, not required for
+every change. If `docker pull`/`build` cannot resolve `ubuntu:26.04`, the tag
+may be missing on your registry (Hub lag or mirror); CI’s `ubuntu-26.04`
+runner image is separate from Docker Hub. The Docker path packages a release
+binary only; it does not re-run Valgrind or privileged integration tests (use
+host/`make test` or CI).
 
 The package installs `/usr/bin/crban`, `man crban`, systemd templates, bash completion, examples under `/usr/share/doc/crban/examples/`, and a copy of the example Instance config at `/etc/crban/ssh.toml` (Debian conffile). It creates `/var/lib/crban` and does **not** enable any Instance. After install:
 

@@ -1,0 +1,43 @@
+# Build an operator crban .deb for a chosen Ubuntu/Debian suite.
+# Default matches GitHub Actions (ubuntu-26.04).
+#
+# Usage (prefer the host wrapper):
+#   ./docker/build-deb.sh [BASE_IMAGE]
+#   make docker-deb BASE_IMAGE=ubuntu:22.04
+
+ARG BASE_IMAGE=ubuntu:26.04
+FROM ${BASE_IMAGE}
+
+ARG RUST_VERSION=1.97.0
+ARG CARGO_DEB_VERSION=3.7.0
+ARG DEBIAN_FRONTEND=noninteractive
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends \
+        build-essential \
+        ca-certificates \
+        clang \
+        curl \
+        libclang-dev \
+        libmnl-dev \
+        libnftnl-dev \
+        libsystemd-dev \
+        pkg-config \
+    && rm -rf /var/lib/apt/lists/*
+
+ENV RUSTUP_HOME=/usr/local/rustup \
+    CARGO_HOME=/usr/local/cargo \
+    PATH=/usr/local/cargo/bin:$PATH
+
+RUN curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \
+    | sh -s -- -y --default-toolchain "${RUST_VERSION}" --profile minimal \
+    && rustc --version \
+    && cargo install cargo-deb --version "${CARGO_DEB_VERSION}" --locked
+
+WORKDIR /src
+COPY . .
+
+# Package only; host/CI run the privileged test suite.
+RUN cargo deb \
+    && mkdir -p /out \
+    && cp -a target/debian/*.deb /out/
