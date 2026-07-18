@@ -1,5 +1,7 @@
 # Build an operator crban .deb for a chosen Ubuntu/Debian suite.
 # Default matches GitHub Actions (ubuntu-26.04).
+# Architecture is selected by the host wrapper (docker build --platform via
+# PLATFORM in ./docker/build-deb.sh); no Dockerfile ARG is required for arch.
 #
 # Usage (prefer the host wrapper):
 #   ./docker/build-deb.sh [BASE_IMAGE]
@@ -10,6 +12,8 @@ FROM ${BASE_IMAGE}
 
 ARG RUST_VERSION=1.97.0
 ARG CARGO_DEB_VERSION=3.7.0
+# Cap cargo parallelism (default/max 10) so builds do not saturate the host.
+ARG CARGO_BUILD_JOBS=10
 ARG DEBIAN_FRONTEND=noninteractive
 
 RUN apt-get update \
@@ -27,17 +31,18 @@ RUN apt-get update \
 
 ENV RUSTUP_HOME=/usr/local/rustup \
     CARGO_HOME=/usr/local/cargo \
-    PATH=/usr/local/cargo/bin:$PATH
+    PATH=/usr/local/cargo/bin:$PATH \
+    CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS}
 
 RUN curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \
     | sh -s -- -y --default-toolchain "${RUST_VERSION}" --profile minimal \
     && rustc --version \
-    && cargo install cargo-deb --version "${CARGO_DEB_VERSION}" --locked
+    && cargo install cargo-deb --version "${CARGO_DEB_VERSION}" --locked -j "${CARGO_BUILD_JOBS}"
 
 WORKDIR /src
 COPY . .
 
 # Package only; host/CI run the privileged test suite.
-RUN cargo deb \
+RUN cargo deb -j "${CARGO_BUILD_JOBS}" \
     && mkdir -p /out \
     && cp -a target/debian/*.deb /out/
