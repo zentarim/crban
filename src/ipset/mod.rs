@@ -1,6 +1,9 @@
 //! Safe Ipset Ban Set Element wrapper over libmnl + IPSET netlink (SPEC §7.2, ADR-0001/0004/0010).
 
 mod ffi;
+mod nlmsg;
+
+use nlmsg::{build_elem_request, build_list_request};
 
 use std::collections::HashSet;
 use std::ffi::{CStr, CString, c_void};
@@ -151,7 +154,6 @@ struct ListDump {
 
 fn list_dump(name: &CString) -> Result<ListDump, BanSetError> {
     let mut nl = open_netfilter_socket()?;
-    let mut buf = vec![0u8; SOCKET_BUF_SIZE];
     let seq = next_seq();
     let mut ctx = ListDump {
         header: ListHeader::default(),
@@ -160,17 +162,15 @@ fn list_dump(name: &CString) -> Result<ListDump, BanSetError> {
         err: None,
     };
 
-    // SAFETY: request is built into `buf`; dump callback only reads nlh.
+    let mut buf = build_list_request(name, seq)?
+        .send_into_buf(&mut nl)
+        .map_err(|e| BanSetError(format!("ipset list: {e}")))?;
+    let portid = nl.obtain_portid();
+    let mut ret = nl
+        .recvfrom(&mut buf)
+        .map_err(|e| BanSetError(format!("ipset list: {e}")))?;
+    // SAFETY: `list_cb` only reads `nlh` and writes through `ctx` for this dump.
     unsafe {
-        let nlh = build_list_request(buf.as_mut_ptr(), buf.len(), name, seq)?;
-        let len = (*nlh).nlmsg_len as usize;
-        nl.sendto(&buf[..len])
-            .map_err(|e| BanSetError(format!("ipset list: {e}")))?;
-
-        let portid = nl.obtain_portid();
-        let mut ret = nl
-            .recvfrom(&mut buf)
-            .map_err(|e| BanSetError(format!("ipset list: {e}")))?;
         while ret > 0 {
             let status = mnl::mnl_cb_run(
                 buf.as_ptr().cast(),
@@ -208,118 +208,14 @@ fn list_dump(name: &CString) -> Result<ListDump, BanSetError> {
 
 fn elem_op(name: &CString, ipv4: u32, cmd: u16, op: &str, is_add: bool) -> Result<(), BanSetError> {
     let mut nl = open_netfilter_socket()?;
-    let mut buf = vec![0u8; SOCKET_BUF_SIZE];
     let seq = next_seq();
 
-    // SAFETY: request is built into `buf`; ACK wait uses a fresh recv buffer.
-    unsafe {
-        let nlh = build_elem_request(buf.as_mut_ptr(), buf.len(), name, ipv4, cmd, seq)?;
-        let len = (*nlh).nlmsg_len as usize;
-        nl.sendto(&buf[..len])
-            .map_err(|e| BanSetError(format!("{op}: {e}")))?;
-        recv_until_done(&mut nl, seq, op, is_add)
-    }
-}
-
-/// SAFETY: `buf` must hold at least `buflen` bytes for the LIST request.
-unsafe fn build_list_request(
-    buf: *mut u8,
-    buflen: usize,
-    name: &CString,
-    seq: u32,
-) -> Result<*mut mnl::nlmsghdr, BanSetError> {
-    unsafe {
-        let nlh = put_ipset_hdr(
-            buf,
-            buflen,
-            ffi::IPSET_CMD_LIST as u16,
-            (mnl::NLM_F_REQUEST | mnl::NLM_F_ACK | mnl::NLM_F_DUMP) as u16,
-            seq,
-        )?;
-        mnl::mnl_attr_put_u8(
-            nlh,
-            ffi::IPSET_ATTR_PROTOCOL as u16,
-            ffi::IPSET_PROTOCOL as u8,
-        );
-        mnl::mnl_attr_put_strz(nlh, ffi::IPSET_ATTR_SETNAME as u16, name.as_ptr());
-        Ok(nlh)
-    }
-}
-
-/// SAFETY: `buf` must hold at least `buflen` bytes for the ADD/DEL request.
-unsafe fn build_elem_request(
-    buf: *mut u8,
-    buflen: usize,
-    name: &CString,
-    ipv4: u32,
-    cmd: u16,
-    seq: u32,
-) -> Result<*mut mnl::nlmsghdr, BanSetError> {
-    unsafe {
-        // NLM_F_EXCL clears kernel IPSET_FLAG_EXIST so duplicate ADD / missing DEL
-        // return IPSET_ERR_EXIST (and EEXIST/ENOENT on some paths); we map those to Ok.
-        let nlh = put_ipset_hdr(
-            buf,
-            buflen,
-            cmd,
-            (mnl::NLM_F_REQUEST | mnl::NLM_F_ACK | mnl::NLM_F_EXCL) as u16,
-            seq,
-        )?;
-        mnl::mnl_attr_put_u8(
-            nlh,
-            ffi::IPSET_ATTR_PROTOCOL as u16,
-            ffi::IPSET_PROTOCOL as u8,
-        );
-        mnl::mnl_attr_put_strz(nlh, ffi::IPSET_ATTR_SETNAME as u16, name.as_ptr());
-
-        let data = mnl::mnl_attr_nest_start(nlh, ffi::IPSET_ATTR_DATA as u16);
-        if data.is_null() {
-            return Err(BanSetError("mnl_attr_nest_start DATA failed".into()));
-        }
-        let ip = mnl::mnl_attr_nest_start(nlh, ffi::IPSET_ATTR_IP as u16);
-        if ip.is_null() {
-            mnl::mnl_attr_nest_cancel(nlh, data);
-            return Err(BanSetError("mnl_attr_nest_start IP failed".into()));
-        }
-        // Kernel requires NLA_F_NET_BYTEORDER on IPADDR_IPV4; value is network-order.
-        mnl::mnl_attr_put_u32(
-            nlh,
-            (ffi::IPSET_ATTR_IPADDR_IPV4 | mnl::NLA_F_NET_BYTEORDER) as u16,
-            ipv4_key_be(ipv4),
-        );
-        mnl::mnl_attr_nest_end(nlh, ip);
-        mnl::mnl_attr_nest_end(nlh, data);
-        Ok(nlh)
-    }
-}
-
-/// SAFETY: `buf` must be large enough for nlmsghdr + nfgenmsg.
-unsafe fn put_ipset_hdr(
-    buf: *mut u8,
-    _buflen: usize,
-    cmd: u16,
-    flags: u16,
-    seq: u32,
-) -> Result<*mut mnl::nlmsghdr, BanSetError> {
-    unsafe {
-        let nlh = mnl::mnl_nlmsg_put_header(buf.cast());
-        if nlh.is_null() {
-            return Err(BanSetError("mnl_nlmsg_put_header failed".into()));
-        }
-        (*nlh).nlmsg_type = ((ffi::NFNL_SUBSYS_IPSET as u16) << 8) | cmd;
-        (*nlh).nlmsg_flags = flags;
-        (*nlh).nlmsg_seq = seq;
-
-        let nfh = mnl::mnl_nlmsg_put_extra_header(nlh, size_of::<mnl::nfgenmsg>())
-            .cast::<mnl::nfgenmsg>();
-        if nfh.is_null() {
-            return Err(BanSetError("mnl_nlmsg_put_extra_header failed".into()));
-        }
-        (*nfh).nfgen_family = ffi::NFPROTO_IPV4 as u8;
-        (*nfh).version = mnl::NFNETLINK_V0 as u8;
-        (*nfh).res_id = 0;
-        Ok(nlh)
-    }
+    let header = build_elem_request(name, ipv4, cmd, seq)?;
+    header
+        .send_into_buf(&mut nl)
+        .map_err(|e| BanSetError(format!("{op}: {e}")))?;
+    // SAFETY: `nl` is a bound netfilter socket from `open_netfilter_socket`.
+    unsafe { recv_until_done(&mut nl, seq, op, is_add) }
 }
 
 unsafe extern "C" fn list_cb(nlh: *const mnl::nlmsghdr, data: *mut c_void) -> i32 {
