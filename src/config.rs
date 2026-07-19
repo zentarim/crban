@@ -1,6 +1,7 @@
 //! Instance TOML load and validation (SPEC §4 / §10.1).
 
 use std::fs;
+use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 
 use regex::Regex;
@@ -121,13 +122,31 @@ pub enum ConfigError {
     EmptySqlitePath,
 }
 
+fn config_path_is_stdin(path: &Path) -> bool {
+    path.as_os_str() == "-"
+}
+
 impl Config {
-    /// Load and validate an Instance config from a TOML file.
+    /// Load and validate an Instance config from a TOML file or stdin when `path` is `-`.
     pub fn load(path: &Path) -> Result<Self, ConfigError> {
+        if config_path_is_stdin(path) {
+            return Self::load_from_reader(io::stdin(), path);
+        }
         let text = fs::read_to_string(path).map_err(|source| ConfigError::Io {
             path: path.to_owned(),
             source,
         })?;
+        Self::parse(&text)
+    }
+
+    fn load_from_reader(mut reader: impl Read, path: &Path) -> Result<Self, ConfigError> {
+        let mut text = String::new();
+        reader
+            .read_to_string(&mut text)
+            .map_err(|source| ConfigError::Io {
+                path: path.to_owned(),
+                source,
+            })?;
         Self::parse(&text)
     }
 
@@ -355,6 +374,49 @@ sqlite_path = "/var/lib/crban/ssh.db"
         fs::write(&path, valid_toml()).unwrap();
         let cfg = Config::load(&path).unwrap();
         assert_eq!(cfg.instance_name, "ssh");
+    }
+
+    #[test]
+    fn load_from_reader_valid_toml() {
+        use std::io::Cursor;
+
+        let cursor = Cursor::new(valid_toml());
+        let cfg = Config::load_from_reader(cursor, Path::new("-")).unwrap();
+        assert_eq!(cfg.instance_name, "ssh");
+    }
+
+    #[test]
+    fn load_from_reader_invalid_toml() {
+        use std::io::Cursor;
+
+        let cursor = Cursor::new("not valid toml {{{");
+        let err = Config::load_from_reader(cursor, Path::new("-")).unwrap_err();
+        assert!(matches!(err, ConfigError::Toml(_)));
+    }
+
+    #[test]
+    fn load_from_reader_io_error_uses_path() {
+        struct FailRead;
+
+        impl Read for FailRead {
+            fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
+                Err(io::Error::other("boom"))
+            }
+        }
+
+        let err = Config::load_from_reader(FailRead, Path::new("-")).unwrap_err();
+        match err {
+            ConfigError::Io { path, .. } => assert_eq!(path, Path::new("-")),
+            other => panic!("expected Io, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn stdin_path_sentinel_exact_match() {
+        assert!(config_path_is_stdin(Path::new("-")));
+        assert!(!config_path_is_stdin(Path::new("./-")));
+        assert!(!config_path_is_stdin(Path::new("/path/to/-")));
+        assert!(!config_path_is_stdin(Path::new("--")));
     }
 
     #[test]

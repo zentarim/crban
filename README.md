@@ -237,7 +237,7 @@ For the current shell only (no system install):
 source examples/bash-completion/crban
 ```
 
-Manual one-shot:
+Manual one-shot (`--config` is a filesystem path, or `-` to read Instance TOML from stdin):
 
 ```bash
 sudo crban --command exec --config /etc/crban/ssh.toml
