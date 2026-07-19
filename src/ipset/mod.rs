@@ -89,11 +89,6 @@ impl BanSetBackend for IpsetBanSet {
     }
 }
 
-/// Host-order IPv4 `u32` → network-order key (same encoding as nft Element keys).
-pub fn ipv4_key_be(ipv4: u32) -> u32 {
-    ipv4.to_be()
-}
-
 /// Parsed LIST header fields used by resolve constraints (ADR-0010).
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct ListHeader {
@@ -398,12 +393,6 @@ mod tests {
             has_timeout: false,
             cadt_flags: 0,
         }
-    }
-
-    #[test]
-    fn ipv4_key_is_network_byte_order() {
-        assert_eq!(ipv4_key_be(0x7f00_0001), 0x7f00_0001u32.to_be());
-        assert_eq!(u32::from_be(ipv4_key_be(0xc000_0201)), 0xc000_0201);
     }
 
     #[test]

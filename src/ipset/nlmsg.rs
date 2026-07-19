@@ -8,7 +8,6 @@ use crate::workflow::BanSetError;
 
 use super::SOCKET_BUF_SIZE;
 use super::ffi;
-use super::ipv4_key_be;
 
 /// Nest RAII: [`Drop`] cancels the nest unless [`IpsetNest::commit`] was called.
 struct IpsetNest {
@@ -133,7 +132,7 @@ pub(super) fn build_elem_request(
         h.with_attr_nest(ffi::IPSET_ATTR_IP as u16, |h| {
             h.put_u32(
                 (ffi::IPSET_ATTR_IPADDR_IPV4 | mnl::NLA_F_NET_BYTEORDER) as u16,
-                ipv4_key_be(ipv4),
+                ipv4.to_be(),
             );
             Ok(())
         })
