@@ -93,6 +93,7 @@ One TOML document = one Instance. Suggested field names:
 | `ban_time_max_secs` | u64 | no | Optional cap on Ban Duration; if set, must be ≥ 1 |
 | `regexp` | string | yes | Regex with named capture group `ipv4` |
 | `sqlite_path` | string | yes | Path to Ban Ledger database file |
+| `exclude_networks` | string array | no | Excluded Networks: IPv4 CIDR strings (`a.b.c.d/n`, `n` in `0..=32`). Bare host without `/` rejected; non-zero host bits → load error. Missing or `[]` = none. Overlaps allowed. IPv6 rejected. Ban-only gate (ADR-0012). |
 
 ### Strict mutual exclusion (ADR-0010)
 
@@ -253,7 +254,7 @@ Let `now` be Unix seconds at process start.
 
 ### 10.1 Startup
 
-1. Parse CLI; load and validate TOML (`journal_window_secs`, `max_occurrence_count`, and `ban_time_secs` each ≥ 1; `ban_time_factor` ≥ 1.0; if `ban_time_max_secs` is set, it is ≥ 1; Ban Set keys per §4 mutual exclusion).
+1. Parse CLI; load and validate TOML (`journal_window_secs`, `max_occurrence_count`, and `ban_time_secs` each ≥ 1; `ban_time_factor` ≥ 1.0; if `ban_time_max_secs` is set, it is ≥ 1; `exclude_networks` CIDR entries per §4; Ban Set keys per §4 mutual exclusion).
 2. Validate `instance_name` (`^[A-Za-z_][A-Za-z0-9_]*$`, length ≤ 64); compile regexp; ensure named group `ipv4` exists.
 3. Acquire **per-Instance file lock** at `{dir(sqlite_path)}/crban-<instance_name>.lock` (exclusive, non-blocking). If the lock is held or cannot be created → exit non-zero.
 4. Open Ban Ledger; `CREATE TABLE IF NOT EXISTS` / indexes.
@@ -281,7 +282,8 @@ For each journal MESSAGE in the Journal Window (oldest→newest or any order; co
 2. For each valid `ipv4` capture → parse to `u32` → `counts[ip] += 1`.
 3. If `ip ∈ banned_this_run` → skip Ban handling for this address (still may count further Occurrences; optional).
 4. Else if `counts[ip] >= max_occurrence_count`:
-   - Load ledger row (if any). If `ban_clock > now` → already banned → skip Ban (do not bump violations / refresh Ban Clock).
+   - If `ip` is in any Excluded Network (`exclude_networks`) → skip Ban (no Element, no Violation, no Ban Clock rewrite); log once per address per run at `info` (`instance=… exclude ipv4=…`).
+   - Else load ledger row (if any). If `ban_clock > now` → already banned → skip Ban (do not bump violations / refresh Ban Clock).
    - Else perform **Ban**:
      1. Compute new `violations_count` and positive `ban_clock` (Ban Duration).
      2. Add Element to Ban Set (Ban Set first).
@@ -293,10 +295,12 @@ For each journal MESSAGE in the Journal Window (oldest→newest or any order; co
 
 Same startup as §10.1 (lock, bootstrap Ban Ledger, resolve Ban Set). Then:
 
-1. **Unban pass** — identical to §10.2.
+1. **Unban pass** — identical to §10.2 (expired Active Bans only; ADR-0012).
 2. **Ensure pass** — for each Ban Ledger row with `ban_clock > now`, idempotently add the Element to the Ban Set. Do **not** change Ban Clock or `violations_count`. Already-present Element → success. Elements in the Ban Set with no currently banned row are left alone.
 3. Fail-fast on the first Ban Set/ledger error (no best-effort continue).
 4. `exec` does **not** run the ensure pass (ADR-0007).
+
+**Sync / `exec` Unban caveat (ADR-0012):** Neither Sync nor the timer `exec` Unban pass removes an address merely because it was added to `exclude_networks` between runs. An already-banned address that later matches an Excluded Network stays banned until Ban Clock expiry or `--command unban`.
 
 ### 10.5 Shutdown
 
@@ -359,3 +363,4 @@ Before crban can Ban effectively, the operator must provide (outside this binary
 | [0009](./adr/0009-deb-remove-drops-ban-ledger.md) | Deb remove drops Ban Ledger under `/var/lib/crban` |
 | [0010](./adr/0010-dual-ban-set-backends.md) | Dual Ban Set backends (nft + ipset); one trait; always linked; explicit `firewall` |
 | [0011](./adr/0011-command-unban.md) | `--command unban` with required `--ipv4`; idempotent manual Unban |
+| [0012](./adr/0012-exclude-networks.md) | `exclude_networks` Ban-only gate; Sync/`exec` do not Unban for mid-life list changes |

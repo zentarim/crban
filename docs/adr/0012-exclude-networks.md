@@ -1,0 +1,3 @@
+# Excluded Networks: Ban-only gate via `exclude_networks`
+
+Optional `exclude_networks` (IPv4 CIDR list) gates Ban at Occurrence threshold only: when an address would be Banned, membership in any Excluded Network skips Ban (no Element add, no Violation, no Ban Clock rewrite); one stderr `info` per address per run (`instance=… exclude ipv4=…`). CIDR only (`a.b.c.d/n`, `n` in `0..=32`); bare host without `/` rejected; non-zero host bits → config load error; missing/`[]` = empty. Sync and `exec` Unban do not remove addresses merely because they were added to the list between runs — use `--command unban` or wait for expiry. Rejected alternatives: auto-Unban on Sync for newly excluded addresses; Occurrence-level journal filtering; IPv6; bare IPs without `/32`.

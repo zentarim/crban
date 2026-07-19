@@ -44,6 +44,10 @@ _Avoid_: jail, filter, service (when meaning this config unit)
 An IPv4 host identity stored and compared as a 32-bit integer (`u32`), not as a string. In the Instance regexp, it is captured by the named group `ipv4` (not `ip`).
 _Avoid_: IPv6 (out of scope), string form as the stored identity, named group `ip`
 
+**Excluded Network**:
+An IPv4 CIDR prefix whose host addresses must never be Banned for this Instance.
+_Avoid_: ignoreip, whitelist, allowlist
+
 **Journal Window**:
 The lookback interval ending at run start (`now - journal_window_secs` .. `now`) over which journal MESSAGE lines for the Instance’s unit are scanned. `journal_window_secs` is at least 1. Counters are in-memory per run only; there is no persistent journal cursor.
 _Avoid_: findtime (as the public name), cursor, checkpoint

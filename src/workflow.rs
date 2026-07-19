@@ -40,6 +40,15 @@ fn unban_not_banned_info_line(instance: &str, ipv4: u32) -> String {
     )
 }
 
+/// Stderr `info` line when Ban is skipped for an Excluded Network.
+fn exclude_info_line(instance: &str, ipv4: u32) -> String {
+    format!("instance={instance} exclude ipv4={}", format_ipv4(ipv4))
+}
+
+fn is_excluded_network(cfg: &Config, addr: u32) -> bool {
+    cfg.exclude_networks.iter().any(|cidr| cidr.contains(addr))
+}
+
 /// Ban Set backend used by the workflow (resolve, Ban add, Unban delete).
 pub trait BanSetBackend {
     /// Ensure the Ban Set exists and is usable (ADR-0001: missing/invalid → error).
@@ -204,6 +213,7 @@ fn ban_pass(
 ) -> Result<u64, WorkflowError> {
     let mut counts: HashMap<u32, u64> = HashMap::new();
     let mut banned_this_run: HashSet<u32> = HashSet::new();
+    let mut exclude_logged: HashSet<u32> = HashSet::new();
     let mut banned = 0u64;
 
     for message in messages {
@@ -222,6 +232,13 @@ fn ban_pass(
                 continue;
             }
             if *count < cfg.max_occurrence_count {
+                continue;
+            }
+
+            if is_excluded_network(cfg, ip) {
+                if exclude_logged.insert(ip) {
+                    info!("{}", exclude_info_line(&cfg.instance_name, ip));
+                }
                 continue;
             }
 
@@ -364,7 +381,25 @@ mod tests {
     }
 
     fn fixture(dir: &tempfile::TempDir, max_occurrence_count: u64) -> (Config, BanLedger) {
+        fixture_with_exclude(dir, max_occurrence_count, &[])
+    }
+
+    fn fixture_with_exclude(
+        dir: &tempfile::TempDir,
+        max_occurrence_count: u64,
+        exclude_networks: &[&str],
+    ) -> (Config, BanLedger) {
         let sqlite = dir.path().join("crban.db");
+        let exclude_toml = if exclude_networks.is_empty() {
+            String::new()
+        } else {
+            let entries = exclude_networks
+                .iter()
+                .map(|s| format!("\"{s}\""))
+                .collect::<Vec<_>>()
+                .join(", ");
+            format!("exclude_networks = [{entries}]\n")
+        };
         let toml = format!(
             r#"
 instance_name = "ssh"
@@ -379,7 +414,7 @@ ban_time_factor = 2.0
 ban_time_max_secs = 86400
 regexp = 'from (?<ipv4>\d+\.\d+\.\d+\.\d+)'
 sqlite_path = "{}"
-"#,
+{exclude_toml}"#,
             sqlite.display()
         );
         let cfg = Config::parse(&toml).unwrap();
@@ -833,6 +868,71 @@ sqlite_path = "{}"
         let line = unban_not_banned_info_line("ssh", ip("192.0.2.105"));
         assert_eq!(line, "instance=ssh unban ipv4=192.0.2.105 not_banned");
     }
+
+    #[test]
+    fn exclude_info_line_includes_instance_and_ipv4() {
+        let line = exclude_info_line("ssh", ip("192.0.2.50"));
+        assert_eq!(line, "instance=ssh exclude ipv4=192.0.2.50");
+    }
+
+    #[test]
+    fn excluded_ip_at_threshold_is_never_banned() {
+        let dir = tempfile::tempdir().unwrap();
+        let (cfg, ledger) = fixture_with_exclude(&dir, 2, &["192.0.2.0/24"]);
+        let target = ip("192.0.2.50");
+        let mut ban_set = MockBanSet::new();
+        let mut journal = MockJournal::new(vec![
+            format!("from {}", format_ipv4(target)),
+            format!("from {}", format_ipv4(target)),
+            format!("from {}", format_ipv4(target)),
+        ]);
+
+        let stats = run_passes(&cfg, &ledger, &mut ban_set, &mut journal, 1_000).unwrap();
+        assert_eq!(stats.banned, 0);
+        assert!(ledger.get_row(target).unwrap().is_none());
+        assert!(!ban_set.elements.contains(&target));
+        assert!(!ban_set.ops.iter().any(|op| matches!(op, BanSetOp::Add(_))));
+    }
+
+    #[test]
+    fn non_excluded_ip_still_banned_when_exclude_list_present() {
+        let dir = tempfile::tempdir().unwrap();
+        let (cfg, ledger) = fixture_with_exclude(&dir, 2, &["192.0.2.0/24"]);
+        let target = ip("203.0.113.1");
+        let mut ban_set = MockBanSet::new();
+        let mut journal = MockJournal::new(vec![
+            format!("from {}", format_ipv4(target)),
+            format!("from {}", format_ipv4(target)),
+        ]);
+
+        let stats = run_passes(&cfg, &ledger, &mut ban_set, &mut journal, 1_000).unwrap();
+        assert_eq!(stats.banned, 1);
+        assert!(ledger.is_banned(target, 1_000).unwrap());
+        assert!(ban_set.elements.contains(&target));
+        assert!(ban_set.ops.iter().any(|op| op == &BanSetOp::Add(target)));
+    }
+
+    #[test]
+    fn already_banned_and_excluded_skips_without_refresh() {
+        let dir = tempfile::tempdir().unwrap();
+        let (cfg, ledger) = fixture_with_exclude(&dir, 2, &["192.0.2.0/24"]);
+        let target = ip("192.0.2.30");
+        ledger.upsert_ban(target, 4, 5_000).unwrap();
+        let mut ban_set = MockBanSet::new();
+        ban_set.elements.insert(target);
+        let mut journal = MockJournal::new(vec![
+            format!("from {}", format_ipv4(target)),
+            format!("from {}", format_ipv4(target)),
+            format!("from {}", format_ipv4(target)),
+        ]);
+
+        let stats = run_passes(&cfg, &ledger, &mut ban_set, &mut journal, 1_000).unwrap();
+        assert_eq!(stats.banned, 0);
+        let row = ledger.get_row(target).unwrap().unwrap();
+        assert_eq!(row.violations_count, 4);
+        assert_eq!(row.ban_clock, 5_000);
+        assert!(!ban_set.ops.iter().any(|op| matches!(op, BanSetOp::Add(_))));
+    }
 }
 
 /// Privileged integration tests for `--command sync` / `unban` (ADR-0008, ADR-0011).
@@ -1168,5 +1268,170 @@ sqlite_path = "{sqlite}"
         );
 
         fx.cleanup_elements();
+    }
+
+    /// Privileged integration tests for `exclude_networks` Ban gate (ADR-0012).
+    mod exclude {
+        use super::test_target;
+        use crate::config::Config;
+        use crate::ipv4::format_ipv4;
+        use crate::ledger::BanLedger;
+        use crate::nft::NftTables;
+        use crate::workflow::{BanSetBackend, JournalBackend, JournalError, run_passes};
+
+        /// 192.0.2.51 — covered by fixture `exclude_networks`.
+        const EXCLUDED_IP: u32 = 0xc000_0233;
+        /// 192.0.2.52 — outside fixture `exclude_networks`.
+        const ALLOWED_IP: u32 = 0xc000_0234;
+        const NOW: u64 = 1_000_000;
+
+        struct StubJournal {
+            messages: Vec<String>,
+        }
+
+        impl StubJournal {
+            fn for_ip(ip: u32, count: usize) -> Self {
+                let line = format!("from {}", format_ipv4(ip));
+                Self {
+                    messages: vec![line; count],
+                }
+            }
+        }
+
+        impl JournalBackend for StubJournal {
+            fn messages_in_window(
+                &mut self,
+                _unit: &str,
+                _window_secs: u64,
+                _now: u64,
+            ) -> Result<Vec<String>, JournalError> {
+                Ok(self.messages.clone())
+            }
+        }
+
+        struct ExcludeFixture {
+            _dir: tempfile::TempDir,
+            cfg: Config,
+            sqlite_path: std::path::PathBuf,
+            table: String,
+            set: String,
+        }
+
+        impl ExcludeFixture {
+            fn create(table: String, set: String) -> Self {
+                let dir = tempfile::tempdir().unwrap();
+                let sqlite_path = dir.path().join("crban.db");
+                let toml = format!(
+                    r#"
+instance_name = "crban_exclude_it"
+firewall = "nft"
+nft_table = "{table}"
+nft_set = "{set}"
+journal_unit = "systemd-journald.service"
+journal_window_secs = 600
+max_occurrence_count = 2
+ban_time_secs = 3600
+ban_time_factor = 1.0
+regexp = 'from (?<ipv4>\d+\.\d+\.\d+\.\d+)'
+sqlite_path = "{sqlite}"
+exclude_networks = ["192.0.2.51/32"]
+"#,
+                    table = table,
+                    set = set,
+                    sqlite = sqlite_path.display()
+                );
+                let cfg = Config::parse(&toml).unwrap();
+                Self {
+                    _dir: dir,
+                    cfg,
+                    sqlite_path,
+                    table,
+                    set,
+                }
+            }
+
+            fn cleanup_elements(&self) {
+                let mut nft = NftTables::new(&self.table, &self.set).expect("construct");
+                nft.resolve()
+                    .expect("resolve precreated set (need CAP_NET_ADMIN and existing set)");
+                let _ = nft.delete_element(EXCLUDED_IP);
+                let _ = nft.delete_element(ALLOWED_IP);
+            }
+        }
+
+        #[test]
+        fn exclude_networks_skips_ban_when_configured() {
+            let Some((table, set)) = test_target() else {
+                eprintln!(
+                    "skipping exclude_networks_skips_ban_when_configured: set CRBAN_TEST_NFT_TABLE and CRBAN_TEST_NFT_SET"
+                );
+                return;
+            };
+
+            let fx = ExcludeFixture::create(table, set);
+            fx.cleanup_elements();
+
+            let ledger = BanLedger::open(&fx.sqlite_path, &fx.cfg.instance_name).unwrap();
+            let mut nft = NftTables::new(&fx.table, &fx.set).expect("construct");
+            let mut journal = StubJournal::for_ip(EXCLUDED_IP, 2);
+
+            let stats = run_passes(&fx.cfg, &ledger, &mut nft, &mut journal, NOW).expect("exec");
+            assert_eq!(stats.banned, 0, "{stats:?}");
+
+            assert!(
+                ledger.get_row(EXCLUDED_IP).unwrap().is_none(),
+                "excluded address must not get a ledger row"
+            );
+            assert!(
+                !ledger.is_banned(EXCLUDED_IP, NOW).unwrap(),
+                "excluded address must not be Active Banned"
+            );
+
+            nft.resolve().expect("resolve set");
+            let elems = nft.list_elements().expect("list elements");
+            assert!(
+                !elems.contains(&EXCLUDED_IP),
+                "excluded address must not be in Ban Set: {elems:?}"
+            );
+
+            fx.cleanup_elements();
+        }
+
+        #[test]
+        fn exclude_networks_allows_ban_outside_list_when_configured() {
+            let Some((table, set)) = test_target() else {
+                eprintln!(
+                    "skipping exclude_networks_allows_ban_outside_list_when_configured: set CRBAN_TEST_NFT_TABLE and CRBAN_TEST_NFT_SET"
+                );
+                return;
+            };
+
+            let fx = ExcludeFixture::create(table, set);
+            fx.cleanup_elements();
+
+            let ledger = BanLedger::open(&fx.sqlite_path, &fx.cfg.instance_name).unwrap();
+            let mut nft = NftTables::new(&fx.table, &fx.set).expect("construct");
+            let mut journal = StubJournal::for_ip(ALLOWED_IP, 2);
+
+            let stats = run_passes(&fx.cfg, &ledger, &mut nft, &mut journal, NOW).expect("exec");
+            assert_eq!(stats.banned, 1, "{stats:?}");
+
+            let row = ledger.get_row(ALLOWED_IP).unwrap().unwrap();
+            assert!(
+                row.ban_clock > i64::try_from(NOW).unwrap(),
+                "expected Active Ban, got ban_clock={}",
+                row.ban_clock
+            );
+            assert!(ledger.is_banned(ALLOWED_IP, NOW).unwrap());
+
+            nft.resolve().expect("resolve set");
+            let elems = nft.list_elements().expect("list elements");
+            assert!(
+                elems.contains(&ALLOWED_IP),
+                "allowed address must be in Ban Set: {elems:?}"
+            );
+
+            fx.cleanup_elements();
+        }
     }
 }
