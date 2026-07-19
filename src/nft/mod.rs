@@ -19,9 +19,6 @@ use crate::workflow::{BanSetBackend, BanSetError};
 /// Netlink receive / batch buffer size (upper bound of `MNL_SOCKET_BUFFER_SIZE`).
 const SOCKET_BUF_SIZE: usize = 8192;
 
-/// Hardcoded nftables family: `ip` / IPv4 (SPEC §4).
-const FAMILY: u16 = ffi::NFPROTO_IPV4 as u16;
-
 /// libmnl callback continue status (`MNL_CB_OK`).
 const MNL_CB_OK: i32 = 1;
 
@@ -69,7 +66,7 @@ impl BanSetBackend for NftTables {
             let nlh = ffi::nftnl_nlmsg_build_hdr(
                 buf.as_mut_ptr().cast(),
                 ffi::NFT_MSG_GETSET as u16,
-                FAMILY,
+                ffi::NFPROTO_IPV4 as u16,
                 (ffi::NLM_F_ACK) as u16,
                 seq,
             );
@@ -169,7 +166,7 @@ fn list_elements_dump(table: &CString, set: &CString) -> Result<HashSet<u32>, Ba
         let nlh = ffi::nftnl_nlmsg_build_hdr(
             buf.as_mut_ptr().cast(),
             ffi::NFT_MSG_GETSETELEM as u16,
-            FAMILY,
+            ffi::NFPROTO_IPV4 as u16,
             (ffi::NLM_F_DUMP | ffi::NLM_F_ACK) as u16,
             seq,
         );
@@ -340,7 +337,13 @@ fn elem_op(
         }
 
         seq = seq.wrapping_add(1);
-        let nlh = ffi::nftnl_nlmsg_build_hdr(batch.current().cast(), msg_type, FAMILY, flags, seq);
+        let nlh = ffi::nftnl_nlmsg_build_hdr(
+            batch.current().cast(),
+            msg_type,
+            ffi::NFPROTO_IPV4 as u16,
+            flags,
+            seq,
+        );
         if nlh.is_null() {
             return Err(BanSetError("nftnl_nlmsg_build_hdr failed".into()));
         }
@@ -366,7 +369,7 @@ fn elem_op(
 
 fn alloc_set(table: &CString, set: &CString) -> Result<NftnlSet, BanSetError> {
     let mut s = NftnlSet::alloc()?;
-    s.set_u32(ffi::NFTNL_SET_FAMILY as u16, u32::from(FAMILY));
+    s.set_u32(ffi::NFTNL_SET_FAMILY as u16, ffi::NFPROTO_IPV4);
     s.set_str(ffi::NFTNL_SET_TABLE as u16, table)?;
     s.set_str(ffi::NFTNL_SET_NAME as u16, set)?;
     Ok(s)
