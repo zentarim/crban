@@ -149,7 +149,7 @@ or iptables policy (not after every Ban).
 - [`examples/systemd/crban@.service`](examples/systemd/crban@.service) — oneshot template (`exec`)
 - [`examples/systemd/crban@.timer`](examples/systemd/crban@.timer) — timer template
 - [`examples/systemd/crban-sync@.service`](examples/systemd/crban-sync@.service) — boot Sync oneshot (restore Elements after reboot; add your own `After=` for Ban Set bring-up)
-- [`examples/bash-completion/crban`](examples/bash-completion/crban) — bash completion for `--command` / `--config`
+- [`examples/bash-completion/crban`](examples/bash-completion/crban) — bash completion for `--command` / `--config` / `--ipv4`
 
 ### Debian package (recommended)
 
@@ -247,9 +247,13 @@ sudo env RUST_LOG=info crban --command exec --config /etc/crban/ssh.toml
 # Sync: Unban expired + re-add Elements for currently banned (e.g. after reboot / flushed set)
 sudo crban --command sync --config /etc/crban/ssh.toml
 sudo env RUST_LOG=info crban --command sync --config /etc/crban/ssh.toml
+
+# Manual Unban of one address (Active Ban → full Unban; otherwise Element delete only)
+sudo crban --command unban --config /etc/crban/ssh.toml --ipv4 203.0.113.42
+sudo env RUST_LOG=info crban --command unban --config /etc/crban/ssh.toml --ipv4 203.0.113.42
 ```
 
-Default log filter is `warn` on **stderr** only (`exec` / `sync` write no stdout on success). Overlapping runs for the same Instance are serialized with a non-blocking file lock.
+Default log filter is `warn` on **stderr** only (`exec` / `sync` / `unban` write no stdout on success). Overlapping runs for the same Instance are serialized with a non-blocking file lock.
 
 ### Status commands
 
@@ -343,7 +347,7 @@ sudo env "PATH=$PATH" "HOME=$HOME" \
 
 Optional: when `CRBAN_TEST_IPSET` is set, also create `{name}_timeout` (e.g. `crban_test_timeout`) for the resolve-reject path.
 
-That suite includes nft and ipset Element round-trips (plus resolve reject of a timeout-enabled Ipset when `CRBAN_TEST_IPSET` is set), journal reads, `--command active` / `history` status tests, and `--command sync` Ban Ledger ↔ Ban Set repair.
+That suite includes nft and ipset Element round-trips (plus resolve reject of a timeout-enabled Ipset when `CRBAN_TEST_IPSET` is set), journal reads, `--command active` / `history` status tests, `--command sync` Ban Ledger ↔ Ban Set repair, and `--command unban` (Active Ban and not-banned paths).
 
 Normal `cargo test` / `check.sh` never compiles these privileged tests.
 

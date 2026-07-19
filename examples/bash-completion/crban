@@ -16,7 +16,7 @@ _crban() {
 
 	case "${prev}" in
 	--command)
-		COMPREPLY=($(compgen -W "exec sync active history" -- "${cur}"))
+		COMPREPLY=($(compgen -W "exec sync active history unban" -- "${cur}"))
 		return
 		;;
 	--config)
@@ -35,22 +35,31 @@ _crban() {
 	esac
 
 	if [[ ${cur} == -* ]]; then
-		COMPREPLY=($(compgen -W "--command --config --help -h" -- "${cur}"))
+		COMPREPLY=($(compgen -W "--command --config --ipv4 --help -h" -- "${cur}"))
 		return
 	fi
 
 	# Suggest flags that are not already on the command line.
 	local opts=()
-	local has_command=0 has_config=0
-	local w
+	local has_command=0 has_config=0 has_ipv4=0 command_value=""
+	local w i
 	for w in "${COMP_WORDS[@]}"; do
 		case "${w}" in
 		--command) has_command=1 ;;
 		--config) has_config=1 ;;
+		--ipv4) has_ipv4=1 ;;
 		esac
+	done
+	for ((i = 1; i < ${#COMP_WORDS[@]}; i++)); do
+		if [[ ${COMP_WORDS[i]} == --command && $((i + 1)) -lt ${#COMP_WORDS[@]} ]]; then
+			command_value="${COMP_WORDS[i + 1]}"
+		fi
 	done
 	((has_command)) || opts+=(--command)
 	((has_config)) || opts+=(--config)
+	if [[ ${command_value} == unban && ! ${has_ipv4} -eq 1 ]]; then
+		opts+=(--ipv4)
+	fi
 	opts+=(--help -h)
 
 	COMPREPLY=($(compgen -W "${opts[*]}" -- "${cur}"))

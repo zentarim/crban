@@ -32,7 +32,7 @@ pub use nft::NftTables;
 pub use status::StatusError;
 pub use workflow::{
     BanSetBackend, BanSetError, JournalBackend, JournalError, SyncStats, WorkflowError,
-    WorkflowStats, run_passes, run_sync_passes,
+    WorkflowStats, run_manual_unban, run_passes, run_sync_passes,
 };
 
 /// CLI `--command` values (ADR-0006, ADR-0008).
@@ -46,6 +46,8 @@ pub enum Command {
     Active,
     /// List Unban History (`ban_clock < 0`).
     History,
+    /// Manually Unban one IPv4 address.
+    Unban,
 }
 
 /// Top-level run error.
@@ -113,7 +115,13 @@ fn open_ban_set(cfg: &Config) -> Result<LiveBanSet, RunError> {
 }
 
 /// Dispatch a mandatory `--command` (ADR-0006, ADR-0008).
-pub fn run_command(command: Command, config_path: &Path) -> Result<(), RunError> {
+///
+/// `ipv4` is required when `command` is [`Command::Unban`] and must be `None` otherwise.
+pub fn run_command(
+    command: Command,
+    config_path: &Path,
+    ipv4: Option<u32>,
+) -> Result<(), RunError> {
     match command {
         Command::Exec => {
             run_exec(config_path)?;
@@ -137,6 +145,11 @@ pub fn run_command(command: Command, config_path: &Path) -> Result<(), RunError>
             out.flush()?;
             Ok(())
         }
+        Command::Unban => {
+            let ipv4 = ipv4.expect("unban requires parsed ipv4");
+            run_unban(config_path, ipv4)?;
+            Ok(())
+        }
     }
 }
 
@@ -158,6 +171,22 @@ pub fn run_exec(config_path: &Path) -> Result<WorkflowStats, RunError> {
         cfg.instance_name, stats.unbanned, stats.banned
     );
     Ok(stats)
+}
+
+/// Manually Unban one IPv4: config → lock → Ban Ledger → Ban Set → workflow.
+pub fn run_unban(config_path: &Path, ipv4: u32) -> Result<(), RunError> {
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_err(RunError::Clock)?
+        .as_secs();
+
+    let cfg = Config::load(config_path)?;
+    let _lock = InstanceLock::acquire(&cfg.sqlite_path, &cfg.instance_name)?;
+    let ledger = BanLedger::open(&cfg.sqlite_path, &cfg.instance_name)?;
+    let mut ban_set = open_ban_set(&cfg)?;
+    ban_set.resolve()?;
+    run_manual_unban(&cfg, &ledger, &mut ban_set, ipv4, now)?;
+    Ok(())
 }
 
 /// Sync one Instance: config → lock → Ban Ledger → Unban expired → ensure Elements.
