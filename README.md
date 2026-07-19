@@ -332,7 +332,15 @@ journalctl -u crban@ssh.service -n 50 --no-pager
 ## Integration tests
 
 Need root (or sufficient caps/groups) for Ban Set netlink and a readable system journal.
-Pass your user `PATH`/`HOME` so rustup's `cargo` is found (do not use `sudo -E`):
+`make test` creates the Ban Set fixtures if missing (`nft` table/set `crban_test` /
+`crban_addrs`, plain Ipset `crban_test`, and timeout Ipset `crban_test_timeout`),
+then runs the suite with your user `PATH`/`HOME` so rustup's `cargo` is found:
+
+```bash
+make test
+```
+
+Equivalent manual setup (if invoking `cargo test --features integration` directly):
 
 ```bash
 sudo nft add table ip crban_test
@@ -347,7 +355,8 @@ sudo env "PATH=$PATH" "HOME=$HOME" \
   cargo test --features integration
 ```
 
-Optional: when `CRBAN_TEST_IPSET` is set, also create `{name}_timeout` (e.g. `crban_test_timeout`) for the resolve-reject path.
+When `CRBAN_TEST_IPSET` is set, the suite also expects `{name}_timeout` (e.g.
+`crban_test_timeout`) for the resolve-reject path.
 
 That suite includes nft and ipset Element round-trips (plus resolve reject of a timeout-enabled Ipset when `CRBAN_TEST_IPSET` is set), journal reads, `--command active` / `history` status tests, `--command exec` Ban (including `exclude_networks`), `--command sync` Ban Ledger ↔ Ban Set repair, and `--command unban` (Active Ban and not-banned paths).
 
