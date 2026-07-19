@@ -7,7 +7,7 @@ use std::process::ExitCode;
 use clap::Parser;
 use log::error;
 
-use crban::{Command, run_command};
+use crban::{Command, parse_ipv4, run_command};
 
 #[derive(Debug, Parser)]
 #[command(
@@ -15,13 +15,17 @@ use crban::{Command, run_command};
     about = "Ban runner for Ban Sets (nftables or ipset) from journal matches"
 )]
 struct Cli {
-    /// Command to run (`exec`, `sync`, `active`, or `history`)
+    /// Command to run (`exec`, `sync`, `active`, `history`, or `unban`)
     #[arg(long, value_enum)]
     command: Command,
 
     /// Filesystem path to the Instance TOML, or `-` to read from stdin
     #[arg(long, value_name = "PATH")]
     config: PathBuf,
+
+    /// IPv4 address to Unban (required with `--command unban`)
+    #[arg(long, value_name = "ADDR", required_if_eq("command", "unban"))]
+    ipv4: Option<String>,
 }
 
 fn main() -> ExitCode {
@@ -40,7 +44,23 @@ fn main() -> ExitCode {
     .init();
 
     let cli = Cli::parse();
-    match run_command(cli.command, &cli.config) {
+    if cli.ipv4.is_some() && cli.command != Command::Unban {
+        error!("--ipv4 is only valid with --command unban");
+        return ExitCode::FAILURE;
+    }
+
+    let ipv4 = match cli.ipv4 {
+        None => None,
+        Some(s) => match parse_ipv4(&s) {
+            Ok(n) => Some(n),
+            Err(err) => {
+                error!("{err}");
+                return ExitCode::FAILURE;
+            }
+        },
+    };
+
+    match run_command(cli.command, &cli.config, ipv4) {
         Ok(()) => ExitCode::SUCCESS,
         Err(err) => {
             error!("{err}");

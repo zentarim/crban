@@ -32,6 +32,14 @@ fn unban_info_line(instance: &str, ipv4: u32, unbanned_at: u64) -> String {
     )
 }
 
+/// Stderr `info` line when manual Unban finds no Active Ban row (`ban_clock > 0`).
+fn unban_not_banned_info_line(instance: &str, ipv4: u32) -> String {
+    format!(
+        "instance={instance} unban ipv4={} not_banned",
+        format_ipv4(ipv4)
+    )
+}
+
 /// Ban Set backend used by the workflow (resolve, Ban add, Unban delete).
 pub trait BanSetBackend {
     /// Ensure the Ban Set exists and is usable (ADR-0001: missing/invalid → error).
@@ -110,6 +118,32 @@ pub fn run_passes(
     let messages = journal.messages_in_window(&cfg.journal_unit, cfg.journal_window_secs, now)?;
     let banned = ban_pass(cfg, ledger, ban_set, messages, now)?;
     Ok(WorkflowStats { unbanned, banned })
+}
+
+/// Manual Unban for one IPv4 (`--command unban`).
+///
+/// Callers must already hold the Instance lock, have opened the Ban Ledger, and
+/// resolved the Ban Set. `now` is Unix seconds at run start.
+pub fn run_manual_unban(
+    cfg: &Config,
+    ledger: &BanLedger,
+    ban_set: &mut impl BanSetBackend,
+    ipv4: u32,
+    now: u64,
+) -> Result<(), WorkflowError> {
+    // ADR-0004: Ban Set first; on failure do not write Unban History.
+    ban_set.delete_element(ipv4)?;
+
+    let active_ban = ledger.get_row(ipv4)?.is_some_and(|row| row.ban_clock > 0);
+
+    if active_ban {
+        ledger.record_unban(ipv4, now)?;
+        info!("{}", unban_info_line(ledger.instance_name(), ipv4, now));
+    } else {
+        info!("{}", unban_not_banned_info_line(&cfg.instance_name, ipv4));
+    }
+
+    Ok(())
 }
 
 /// Run Sync: Unban expired Active Bans, then ensure Elements for currently banned rows.
@@ -714,9 +748,94 @@ sqlite_path = "{}"
         assert_eq!(ban_set.ops, vec![BanSetOp::Resolve]);
         assert_eq!(ledger.get_row(still).unwrap().unwrap().ban_clock, 50);
     }
+
+    #[test]
+    fn manual_unban_active_ban_deletes_and_records_history() {
+        let dir = tempfile::tempdir().unwrap();
+        let (cfg, ledger) = fixture(&dir, 2);
+        let target = ip("192.0.2.100");
+        ledger.upsert_ban(target, 4, 5_000).unwrap();
+        let mut ban_set = MockBanSet::new();
+        ban_set.elements.insert(target);
+
+        run_manual_unban(&cfg, &ledger, &mut ban_set, target, 1_000).unwrap();
+
+        assert_eq!(ban_set.ops, vec![BanSetOp::Delete(target)]);
+        assert!(!ban_set.elements.contains(&target));
+        let row = ledger.get_row(target).unwrap().unwrap();
+        assert_eq!(row.ban_clock, -1_000);
+        assert_eq!(row.violations_count, 4);
+    }
+
+    #[test]
+    fn manual_unban_not_banned_missing_row_leaves_ledger_unchanged() {
+        let dir = tempfile::tempdir().unwrap();
+        let (cfg, ledger) = fixture(&dir, 2);
+        let target = ip("192.0.2.101");
+        let mut ban_set = MockBanSet::new();
+
+        run_manual_unban(&cfg, &ledger, &mut ban_set, target, 100).unwrap();
+
+        assert_eq!(ban_set.ops, vec![BanSetOp::Delete(target)]);
+        assert!(ledger.get_row(target).unwrap().is_none());
+    }
+
+    #[test]
+    fn manual_unban_not_banned_unban_history_leaves_ledger_unchanged() {
+        let dir = tempfile::tempdir().unwrap();
+        let (cfg, ledger) = fixture(&dir, 2);
+        let target = ip("192.0.2.102");
+        ledger.upsert_ban(target, 2, 50).unwrap();
+        ledger.record_unban(target, 100).unwrap();
+        let mut ban_set = MockBanSet::new();
+
+        run_manual_unban(&cfg, &ledger, &mut ban_set, target, 200).unwrap();
+
+        assert_eq!(ban_set.ops, vec![BanSetOp::Delete(target)]);
+        let row = ledger.get_row(target).unwrap().unwrap();
+        assert_eq!(row.ban_clock, -100);
+        assert_eq!(row.violations_count, 2);
+    }
+
+    #[test]
+    fn manual_unban_orphan_element_deletes_without_ledger_write() {
+        let dir = tempfile::tempdir().unwrap();
+        let (cfg, ledger) = fixture(&dir, 2);
+        let orphan = ip("192.0.2.103");
+        let mut ban_set = MockBanSet::new();
+        ban_set.elements.insert(orphan);
+
+        run_manual_unban(&cfg, &ledger, &mut ban_set, orphan, 100).unwrap();
+
+        assert_eq!(ban_set.ops, vec![BanSetOp::Delete(orphan)]);
+        assert!(!ban_set.elements.contains(&orphan));
+        assert!(ledger.get_row(orphan).unwrap().is_none());
+    }
+
+    #[test]
+    fn manual_unban_ban_set_delete_failure_leaves_ledger_ban_clock() {
+        let dir = tempfile::tempdir().unwrap();
+        let (cfg, ledger) = fixture(&dir, 2);
+        let target = ip("192.0.2.104");
+        ledger.upsert_ban(target, 3, 500).unwrap();
+        let mut ban_set = MockBanSet::new();
+        ban_set.elements.insert(target);
+        ban_set.fail_delete = Some(target);
+
+        let err = run_manual_unban(&cfg, &ledger, &mut ban_set, target, 100).unwrap_err();
+        assert!(matches!(err, WorkflowError::BanSet(_)));
+        assert_eq!(ledger.get_row(target).unwrap().unwrap().ban_clock, 500);
+        assert_eq!(ledger.get_row(target).unwrap().unwrap().violations_count, 3);
+    }
+
+    #[test]
+    fn unban_not_banned_info_line_includes_instance_and_ipv4() {
+        let line = unban_not_banned_info_line("ssh", ip("192.0.2.105"));
+        assert_eq!(line, "instance=ssh unban ipv4=192.0.2.105 not_banned");
+    }
 }
 
-/// Privileged integration tests for `--command sync` (ADR-0008).
+/// Privileged integration tests for `--command sync` / `unban` (ADR-0008, ADR-0011).
 ///
 /// Requires `cargo test --features integration`, `CAP_NET_ADMIN` (or root), and
 /// a precreated `ip` set (`CRBAN_TEST_NFT_TABLE` / `CRBAN_TEST_NFT_SET`).
@@ -728,7 +847,7 @@ mod integration {
     use super::BanSetBackend;
     use crate::ledger::BanLedger;
     use crate::nft::NftTables;
-    use crate::{RunError, run_sync};
+    use crate::{RunError, run_sync, run_unban};
 
     fn test_target() -> Option<(String, String)> {
         let table = env::var("CRBAN_TEST_NFT_TABLE").ok()?;
@@ -906,5 +1025,148 @@ sqlite_path = "{sqlite}"
 
         let err = run_sync(&config_path).unwrap_err();
         assert!(matches!(err, RunError::Workflow(_)), "{err}");
+    }
+
+    /// Fixture for `--command unban` integration (distinct TEST-NET-1 hosts).
+    struct UnbanFixture {
+        _dir: tempfile::TempDir,
+        config_path: std::path::PathBuf,
+        sqlite_path: std::path::PathBuf,
+        instance: &'static str,
+        /// 192.0.2.41 — used for Active Ban Unban.
+        active_ip: u32,
+        /// 192.0.2.42 — used for not-banned Unban.
+        idle_ip: u32,
+        table: String,
+        set: String,
+    }
+
+    impl UnbanFixture {
+        fn create(table: String, set: String) -> Self {
+            let dir = tempfile::tempdir().unwrap();
+            let sqlite_path = dir.path().join("crban.db");
+            let config_path = dir.path().join("instance.toml");
+            let instance = "crban_unban_it";
+
+            let toml = format!(
+                r#"
+instance_name = "{instance}"
+firewall = "nft"
+nft_table = "{table}"
+nft_set = "{set}"
+journal_unit = "systemd-journald.service"
+journal_window_secs = 60
+max_occurrence_count = 1
+ban_time_secs = 60
+ban_time_factor = 1.0
+regexp = 'from (?<ipv4>\d+\.\d+\.\d+\.\d+)'
+sqlite_path = "{sqlite}"
+"#,
+                instance = instance,
+                table = table,
+                set = set,
+                sqlite = sqlite_path.display()
+            );
+            fs::write(&config_path, toml).unwrap();
+
+            Self {
+                _dir: dir,
+                config_path,
+                sqlite_path,
+                instance,
+                active_ip: 0xc000_0229, // 192.0.2.41
+                idle_ip: 0xc000_022a,   // 192.0.2.42
+                table,
+                set,
+            }
+        }
+
+        fn cleanup_elements(&self) {
+            let mut nft = NftTables::new(&self.table, &self.set).expect("construct");
+            nft.resolve()
+                .expect("resolve precreated set (need CAP_NET_ADMIN and existing set)");
+            let _ = nft.delete_element(self.active_ip);
+            let _ = nft.delete_element(self.idle_ip);
+        }
+    }
+
+    #[test]
+    fn manual_unban_existing_ban_when_configured() {
+        let Some((table, set)) = test_target() else {
+            eprintln!(
+                "skipping manual_unban_existing_ban_when_configured: set CRBAN_TEST_NFT_TABLE and CRBAN_TEST_NFT_SET"
+            );
+            return;
+        };
+
+        let fx = UnbanFixture::create(table, set);
+        fx.cleanup_elements();
+
+        let ledger = BanLedger::open(&fx.sqlite_path, fx.instance).unwrap();
+        ledger.upsert_ban(fx.active_ip, 3, 1_800_000_000).unwrap();
+        drop(ledger);
+
+        let mut nft = NftTables::new(&fx.table, &fx.set).expect("construct");
+        nft.resolve().expect("resolve set");
+        nft.add_element(fx.active_ip)
+            .expect("seed Active Ban Element");
+        drop(nft);
+
+        run_unban(&fx.config_path, fx.active_ip).expect("unban existing");
+
+        let ledger = BanLedger::open(&fx.sqlite_path, fx.instance).unwrap();
+        let row = ledger.get_row(fx.active_ip).unwrap().unwrap();
+        assert!(
+            row.ban_clock < 0,
+            "expected Unban History, got {}",
+            row.ban_clock
+        );
+        assert_eq!(row.violations_count, 3);
+
+        let mut nft = NftTables::new(&fx.table, &fx.set).expect("construct");
+        nft.resolve().expect("resolve set");
+        let elems = nft.list_elements().expect("list");
+        assert!(
+            !elems.contains(&fx.active_ip),
+            "Element must be removed: {elems:?}"
+        );
+
+        fx.cleanup_elements();
+    }
+
+    #[test]
+    fn manual_unban_nonexistent_ban_when_configured() {
+        let Some((table, set)) = test_target() else {
+            eprintln!(
+                "skipping manual_unban_nonexistent_ban_when_configured: set CRBAN_TEST_NFT_TABLE and CRBAN_TEST_NFT_SET"
+            );
+            return;
+        };
+
+        let fx = UnbanFixture::create(table, set);
+        fx.cleanup_elements();
+
+        // Bootstrap empty Ban Ledger; no row for idle_ip.
+        let ledger = BanLedger::open(&fx.sqlite_path, fx.instance).unwrap();
+        assert!(ledger.get_row(fx.idle_ip).unwrap().is_none());
+        drop(ledger);
+
+        run_unban(&fx.config_path, fx.idle_ip).expect("unban not banned");
+
+        let ledger = BanLedger::open(&fx.sqlite_path, fx.instance).unwrap();
+        assert!(
+            ledger.get_row(fx.idle_ip).unwrap().is_none(),
+            "not-banned path must not invent a ledger row"
+        );
+
+        let mut nft = NftTables::new(&fx.table, &fx.set).expect("construct");
+        nft.resolve().expect("resolve set");
+        let elems = nft.list_elements().expect("list");
+        assert!(
+            !elems.contains(&fx.idle_ip),
+            "idle address must remain absent: {elems:?}"
+        );
+
+        fx.cleanup_elements();
     }
 }

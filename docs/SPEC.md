@@ -55,7 +55,7 @@ Default log filter when `RUST_LOG` is unset: **`warn`** (via `env_logger`). Oper
 ## 3. CLI
 
 ```
-crban --command <exec|sync|active|history> --config <path.toml>
+crban --command <exec|sync|active|history|unban> --config <path.toml> [--ipv4 <dotted-quad>]
 ```
 
 - `--command` is required (no default). Values:
@@ -63,11 +63,14 @@ crban --command <exec|sync|active|history> --config <path.toml>
   - `sync` — Unban expired Active Bans, then ensure Elements for currently banned rows (ADR-0007, ADR-0008). No journal read.
   - `active` — list Active Bans from the Ban Ledger; verify Elements in the Ban Set (ADR-0006).
   - `history` — list Unban History from the Ban Ledger only.
+  - `unban` — manual Unban of one IPv4 address (ADR-0011). Requires `--ipv4`. No journal read.
 - `--config` is required. Value is a filesystem path to the Instance TOML, or `-` to read Instance TOML from **stdin**.
+- `--ipv4` is required with `unban` and rejected with any other `--command`. One dotted-quad per run; invalid address fails before lock/Ban Set work.
 - `active` / `history` write a TSV table to **stdout** (header + rows). Logs and drift warnings go to **stderr**.
 - Time cells are Unix seconds by default. If `DATE_FORMAT` is set, it is a `strftime` pattern rendered in **UTC** (invalid pattern → non-zero exit).
 - Read commands take the same per-Instance exclusive non-blocking lock as `exec` / `sync`, do not bootstrap a missing Ban Ledger, and fail if the Ban Set cannot be listed (`active` only).
 - `sync` uses the same lock and Ban Ledger bootstrap as `exec`; fail-fast on Ban Set/ledger errors; stderr `info` reports `unbanned=` and `ensured=`.
+- `unban` uses the same lock and Ban Ledger bootstrap as `exec` / `sync`; fail-fast on Ban Set/ledger errors; no stdout on success; stderr `info` only. Idempotent exit `0`: **Active Ban** (`ban_clock > 0`) → full Unban (Ban Set delete then Unban History); otherwise Ban Set delete only (no Ban Ledger rewrite).
 
 ---
 
@@ -355,3 +358,4 @@ Before crban can Ban effectively, the operator must provide (outside this binary
 | [0008](./adr/0008-command-sync.md) | `--command sync`; example `crban-sync@.service` |
 | [0009](./adr/0009-deb-remove-drops-ban-ledger.md) | Deb remove drops Ban Ledger under `/var/lib/crban` |
 | [0010](./adr/0010-dual-ban-set-backends.md) | Dual Ban Set backends (nft + ipset); one trait; always linked; explicit `firewall` |
+| [0011](./adr/0011-command-unban.md) | `--command unban` with required `--ipv4`; idempotent manual Unban |

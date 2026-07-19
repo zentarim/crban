@@ -1,0 +1,3 @@
+# `--command unban`: manual single-address Unban
+
+CLI gains `unban` with required `--ipv4 <dotted-quad>` (one address per run; invalid quad fails before lock/Ban Set work). Same per-Instance exclusive non-blocking lock and Ban Ledger bootstrap as `exec` / `sync`; no stdout on success; stderr `info` only. Idempotent exit `0`: **Active Ban** (`ban_clock > 0`) → Ban Set `delete_element` then `record_unban` (full Unban; `violations_count` unchanged); otherwise (no row / `0` / Unban History) → Ban Set delete only, no Ban Ledger rewrite (orphan Element clear). Ban Set delete stays idempotent (ADR-0004). Rejected alternatives: non-zero exit when not banned; multi-address Unban; machine-readable stdout.
