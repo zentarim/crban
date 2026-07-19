@@ -78,7 +78,10 @@ impl BanSetBackend for NftTables {
             }
             s.write_into(nlh);
 
-            send_and_ack(&mut nl, &buf, nlh, seq, "resolve set", None)?;
+            let len = (*nlh).nlmsg_len as usize;
+            nl.sendto(&buf[..len])
+                .map_err(|e| BanSetError(format!("resolve set: {e}")))?;
+            recv_until_done(&mut nl, seq, "resolve set", None)?
         }
 
         self.resolved = true;
@@ -367,23 +370,6 @@ fn alloc_set(table: &CString, set: &CString) -> Result<NftnlSet, BanSetError> {
     s.set_str(ffi::NFTNL_SET_TABLE as u16, table)?;
     s.set_str(ffi::NFTNL_SET_NAME as u16, set)?;
     Ok(s)
-}
-
-/// SAFETY: `nlh` is built at the start of `buf`; `(*nlh).nlmsg_len` must be `<= buf.len()`.
-unsafe fn send_and_ack(
-    nl: &mut NLSocket,
-    buf: &[u8],
-    nlh: *const ffi::nlmsghdr,
-    seq: u32,
-    op: &str,
-    idempotent: Option<i32>,
-) -> Result<(), BanSetError> {
-    unsafe {
-        let len = (*nlh).nlmsg_len as usize;
-        nl.sendto(&buf[..len])
-            .map_err(|e| BanSetError(format!("{op}: {e}")))?;
-        recv_until_done(nl, seq, op, idempotent)
-    }
 }
 
 /// SAFETY: `nl` is a bound netlink socket.
