@@ -24,7 +24,7 @@ use thiserror::Error;
 pub use config::{BanSetTarget, Config, ConfigError, Firewall};
 pub use duration::ban_duration_secs;
 pub use ipset::IpsetBanSet;
-pub use ipv4::{Ipv4, ParseIpv4Error, format_ipv4, parse_ipv4};
+pub use ipv4::{Ipv4, Ipv4Cidr, ParseIpv4CidrError, ParseIpv4Error, format_ipv4, parse_ipv4};
 pub use journal::SystemJournal;
 pub use ledger::{BanLedger, LedgerError, LedgerRow};
 pub use lock::{InstanceLock, LockError, lock_path};

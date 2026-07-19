@@ -8,6 +8,8 @@ use regex::Regex;
 use serde::Deserialize;
 use thiserror::Error;
 
+use crate::ipv4::{Ipv4Cidr, ParseIpv4CidrError};
+
 /// Maximum length of `instance_name` (SPEC §4).
 pub const INSTANCE_NAME_MAX_LEN: usize = 64;
 
@@ -48,6 +50,7 @@ pub struct Config {
     pub ban_time_max_secs: Option<u64>,
     pub regexp: Regex,
     pub sqlite_path: PathBuf,
+    pub exclude_networks: Vec<Ipv4Cidr>,
 }
 
 /// Raw TOML shape before validation.
@@ -69,6 +72,8 @@ struct RawConfig {
     ban_time_max_secs: Option<u64>,
     regexp: String,
     sqlite_path: String,
+    #[serde(default)]
+    exclude_networks: Vec<String>,
 }
 
 /// Configuration load / validation errors.
@@ -120,6 +125,12 @@ pub enum ConfigError {
     EmptyJournalUnit,
     #[error("sqlite_path must not be empty")]
     EmptySqlitePath,
+    #[error("invalid exclude_networks entry {entry:?}: {source}")]
+    ExcludeNetwork {
+        entry: String,
+        #[source]
+        source: ParseIpv4CidrError,
+    },
 }
 
 fn config_path_is_stdin(path: &Path) -> bool {
@@ -190,6 +201,7 @@ impl Config {
         }
 
         let ban_set = ban_set_from_raw(&raw)?;
+        let exclude_networks = parse_exclude_networks(&raw.exclude_networks)?;
 
         Ok(Self {
             instance_name: raw.instance_name,
@@ -202,6 +214,7 @@ impl Config {
             ban_time_max_secs: raw.ban_time_max_secs,
             regexp,
             sqlite_path: PathBuf::from(raw.sqlite_path),
+            exclude_networks,
         })
     }
 }
@@ -267,6 +280,18 @@ fn has_named_group(re: &Regex, name: &str) -> bool {
     re.capture_names().flatten().any(|n| n == name)
 }
 
+fn parse_exclude_networks(entries: &[String]) -> Result<Vec<Ipv4Cidr>, ConfigError> {
+    entries
+        .iter()
+        .map(|entry| {
+            Ipv4Cidr::parse(entry).map_err(|source| ConfigError::ExcludeNetwork {
+                entry: entry.clone(),
+                source,
+            })
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -326,6 +351,7 @@ sqlite_path = "/var/lib/crban/ssh.db"
         assert_eq!(cfg.ban_time_max_secs, Some(86400));
         assert_eq!(cfg.sqlite_path, PathBuf::from("/var/lib/crban/ssh.db"));
         assert!(has_named_group(&cfg.regexp, "ipv4"));
+        assert!(cfg.exclude_networks.is_empty());
     }
 
     #[test]
@@ -630,5 +656,49 @@ sqlite_path = "/var/lib/crban/ssh.db"
             Config::parse(text).unwrap_err(),
             ConfigError::MissingNftKeys
         ));
+    }
+
+    #[test]
+    fn exclude_networks_defaults_empty() {
+        let cfg = Config::parse(&valid_toml()).unwrap();
+        assert!(cfg.exclude_networks.is_empty());
+
+        let mut text = valid_toml();
+        text.push_str("exclude_networks = []\n");
+        let cfg = Config::parse(&text).unwrap();
+        assert!(cfg.exclude_networks.is_empty());
+    }
+
+    #[test]
+    fn parse_exclude_networks_valid() {
+        let mut text = valid_toml();
+        text.push_str(
+            r#"exclude_networks = ["192.0.2.0/24", "10.0.0.0/8", "203.0.113.9/32"]
+"#,
+        );
+        let cfg = Config::parse(&text).unwrap();
+        assert_eq!(cfg.exclude_networks.len(), 3);
+        assert!(cfg.exclude_networks[0].contains(crate::ipv4::parse_ipv4("192.0.2.44").unwrap()));
+        assert!(cfg.exclude_networks[1].contains(crate::ipv4::parse_ipv4("10.1.2.3").unwrap()));
+        assert!(cfg.exclude_networks[2].contains(crate::ipv4::parse_ipv4("203.0.113.9").unwrap()));
+    }
+
+    #[test]
+    fn reject_invalid_exclude_networks() {
+        let mut text = valid_toml();
+        text.push_str(
+            r#"exclude_networks = ["192.0.2.1/24"]
+"#,
+        );
+        let err = Config::parse(&text).unwrap_err();
+        assert!(matches!(err, ConfigError::ExcludeNetwork { .. }));
+
+        let mut text = valid_toml();
+        text.push_str(
+            r#"exclude_networks = ["192.0.2.1"]
+"#,
+        );
+        let err = Config::parse(&text).unwrap_err();
+        assert!(matches!(err, ConfigError::ExcludeNetwork { .. }));
     }
 }

@@ -71,6 +71,8 @@ crban does **not** create Ban Sets or drop/reject rules. Before it can Ban, you 
 
 Choose the realization with required `firewall = "nft"` or `firewall = "ipset"`. Config keys are mutually exclusive: nft needs `nft_table` / `nft_set`; ipset needs `ipset`.
 
+Optional `exclude_networks` lists IPv4 CIDR prefixes (Excluded Networks) whose addresses are never Banned when Occurrences reach the threshold. Addresses already banned stay banned if you add them to the list later — timer `exec` and `sync` only Unban on expiry; use `--command unban` to clear manually (ADR-0012).
+
 ### Example nftables objects
 
 Declarative ruleset (table + set + drop rule), aligned with [`examples/ssh-nft.toml`](examples/ssh-nft.toml):
@@ -347,7 +349,7 @@ sudo env "PATH=$PATH" "HOME=$HOME" \
 
 Optional: when `CRBAN_TEST_IPSET` is set, also create `{name}_timeout` (e.g. `crban_test_timeout`) for the resolve-reject path.
 
-That suite includes nft and ipset Element round-trips (plus resolve reject of a timeout-enabled Ipset when `CRBAN_TEST_IPSET` is set), journal reads, `--command active` / `history` status tests, `--command sync` Ban Ledger ↔ Ban Set repair, and `--command unban` (Active Ban and not-banned paths).
+That suite includes nft and ipset Element round-trips (plus resolve reject of a timeout-enabled Ipset when `CRBAN_TEST_IPSET` is set), journal reads, `--command active` / `history` status tests, `--command exec` Ban (including `exclude_networks`), `--command sync` Ban Ledger ↔ Ban Set repair, and `--command unban` (Active Ban and not-banned paths).
 
 Normal `cargo test` / `check.sh` never compiles these privileged tests.
 

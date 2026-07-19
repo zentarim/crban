@@ -13,3 +13,5 @@ ban_time_factor = 2.0
 ban_time_max_secs = 86400
 regexp = 'Failed password for .* from (?<ipv4>\d+\.\d+\.\d+\.\d+) port \d+'
 sqlite_path = "/var/lib/crban/ssh.db"
+# Optional Excluded Networks (Ban-only; Sync/exec do not Unban list changes — ADR-0012):
+# exclude_networks = ["10.0.0.0/8", "192.0.2.0/24"]
