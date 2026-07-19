@@ -251,6 +251,69 @@ unsafe extern "C" fn collect_elem_cb(
     0
 }
 
+/// Owned libmnl batch: message buffer plus the heap control handle from
+/// [`ffi::mnl_nlmsg_batch_start`] (not the same pointer as `buf`).
+struct Batch {
+    buf: Vec<u8>,
+    batch: *mut ffi::mnl_nlmsg_batch,
+}
+
+impl Batch {
+    fn build() -> Result<Self, BanSetError> {
+        let mut buf = vec![0u8; SOCKET_BUF_SIZE];
+        // SAFETY: `batch` points into `buf` for the lifetime of this Batch.
+        unsafe {
+            let batch = ffi::mnl_nlmsg_batch_start(buf.as_mut_ptr().cast(), buf.len());
+            if batch.is_null() {
+                Err(BanSetError("mnl_nlmsg_batch_start failed".into()))
+            } else {
+                Ok(Self { buf, batch })
+            }
+        }
+    }
+
+    fn begin(&mut self, seq: u32) {
+        // SAFETY: `current()` is a writable position in `buf`.
+        unsafe {
+            ffi::nftnl_batch_begin(self.current().cast(), seq);
+        }
+    }
+
+    fn end(&mut self, seq: u32) {
+        // SAFETY: `current()` is a writable position in `buf`.
+        unsafe {
+            ffi::nftnl_batch_end(self.current().cast(), seq);
+        }
+    }
+
+    fn send_buffer(&mut self) -> &[u8] {
+        // SAFETY: size is bytes used in `buf` tracked by the batch handle.
+        let to_send = unsafe { ffi::mnl_nlmsg_batch_size(self.batch) };
+        &self.buf[..to_send]
+    }
+
+    /// Write cursor for the next netlink message inside `buf`.
+    fn current(&mut self) -> *mut c_void {
+        // SAFETY: `batch` is live until Drop.
+        unsafe { ffi::mnl_nlmsg_batch_current(self.batch) }
+    }
+
+    fn next(&mut self) -> bool {
+        // SAFETY: `batch` is live until Drop.
+        unsafe { ffi::mnl_nlmsg_batch_next(self.batch) }
+    }
+}
+
+impl Drop for Batch {
+    fn drop(&mut self) {
+        // SAFETY: frees the heap handle; `buf` drops afterward.
+        unsafe {
+            ffi::mnl_nlmsg_batch_stop(self.batch);
+            self.batch = ptr::null_mut();
+        }
+    }
+}
+
 fn elem_op(
     table: &CString,
     set: &CString,
@@ -261,7 +324,6 @@ fn elem_op(
     idempotent: Option<i32>,
 ) -> Result<(), BanSetError> {
     let mut nl = open_netfilter_socket()?;
-    let mut buf = vec![0u8; SOCKET_BUF_SIZE];
     let mut seq = next_seq();
 
     // SAFETY: batch buffer owns the messages; set/elem are dropped before ACK wait.
@@ -272,48 +334,32 @@ fn elem_op(
         e.set(ffi::NFTNL_SET_ELEM_KEY as u16, &key)?;
         s.add_elem(e);
 
-        let batch = ffi::mnl_nlmsg_batch_start(buf.as_mut_ptr().cast(), buf.len());
-        if batch.is_null() {
-            return Err(BanSetError("mnl_nlmsg_batch_start failed".into()));
-        }
+        let mut batch = Batch::build()?;
 
-        ffi::nftnl_batch_begin(ffi::mnl_nlmsg_batch_current(batch).cast(), seq);
+        batch.begin(seq);
         seq = seq.wrapping_add(1);
-        if !ffi::mnl_nlmsg_batch_next(batch) {
-            ffi::mnl_nlmsg_batch_stop(batch);
+        if !batch.next() {
             return Err(BanSetError("nft batch full after begin".into()));
         }
 
-        let nlh = ffi::nftnl_nlmsg_build_hdr(
-            ffi::mnl_nlmsg_batch_current(batch).cast(),
-            msg_type,
-            FAMILY,
-            flags,
-            seq,
-        );
+        let nlh = ffi::nftnl_nlmsg_build_hdr(batch.current().cast(), msg_type, FAMILY, flags, seq);
         seq = seq.wrapping_add(1);
         if nlh.is_null() {
-            ffi::mnl_nlmsg_batch_stop(batch);
             return Err(BanSetError("nftnl_nlmsg_build_hdr failed".into()));
         }
         s.write_elements(nlh);
-        if !ffi::mnl_nlmsg_batch_next(batch) {
-            ffi::mnl_nlmsg_batch_stop(batch);
+        if !batch.next() {
             return Err(BanSetError("nft batch full after setelem".into()));
         }
 
-        ffi::nftnl_batch_end(ffi::mnl_nlmsg_batch_current(batch).cast(), seq);
-        if !ffi::mnl_nlmsg_batch_next(batch) {
-            ffi::mnl_nlmsg_batch_stop(batch);
+        batch.end(seq);
+        if !batch.next() {
             return Err(BanSetError("nft batch full after end".into()));
         }
 
-        let size = ffi::mnl_nlmsg_batch_size(batch);
-        if let Err(e) = nl.sendto(&buf[..size]) {
-            ffi::mnl_nlmsg_batch_stop(batch);
+        if let Err(e) = nl.sendto(batch.send_buffer()) {
             return Err(BanSetError(format!("{op}: {e}")));
         }
-        ffi::mnl_nlmsg_batch_stop(batch);
 
         // Batch ACKs: examples pass seq=0 to skip strict demux.
         recv_until_done(&mut nl, 0, op, idempotent)
