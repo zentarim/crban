@@ -63,7 +63,7 @@ crban --command <exec|sync|active|history> --config <path.toml>
   - `sync` — Unban expired Active Bans, then ensure Elements for currently banned rows (ADR-0007, ADR-0008). No journal read.
   - `active` — list Active Bans from the Ban Ledger; verify Elements in the Ban Set (ADR-0006).
   - `history` — list Unban History from the Ban Ledger only.
-- `--config` is required.
+- `--config` is required. Value is a filesystem path to the Instance TOML, or `-` to read Instance TOML from **stdin**.
 - `active` / `history` write a TSV table to **stdout** (header + rows). Logs and drift warnings go to **stderr**.
 - Time cells are Unix seconds by default. If `DATE_FORMAT` is set, it is a `strftime` pattern rendered in **UTC** (invalid pattern → non-zero exit).
 - Read commands take the same per-Instance exclusive non-blocking lock as `exec` / `sync`, do not bootstrap a missing Ban Ledger, and fail if the Ban Set cannot be listed (`active` only).
@@ -73,7 +73,7 @@ crban --command <exec|sync|active|history> --config <path.toml>
 
 ## 4. Configuration (TOML)
 
-One file = one Instance. Suggested field names:
+One TOML document = one Instance. Suggested field names:
 
 | Field | Type | Required | Description |
 |-------|------|----------|-------------|

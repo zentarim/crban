@@ -19,7 +19,7 @@ struct Cli {
     #[arg(long, value_enum)]
     command: Command,
 
-    /// Path to the Instance TOML config file
+    /// Filesystem path to the Instance TOML, or `-` to read from stdin
     #[arg(long, value_name = "PATH")]
     config: PathBuf,
 }
