@@ -43,10 +43,14 @@ ensure-cargo-valgrind:
 unit-test: ensure-cargo-valgrind
 	cargo valgrind test
 
-# Prefers precreated sets (see README Integration tests):
+# Creates Ban Set fixtures if missing (see README Integration tests):
 #   nft: crban_test / crban_addrs
 #   ipset: crban_test (plain) and crban_test_timeout (timeout 5; name = ${CRBAN_TEST_IPSET}_timeout)
 test:
+	sudo nft add table ip crban_test 2>/dev/null || true
+	sudo nft add set ip crban_test crban_addrs '{ type ipv4_addr; }' 2>/dev/null || true
+	sudo ipset create crban_test hash:ip family inet 2>/dev/null || true
+	sudo ipset create crban_test_timeout hash:ip family inet timeout 5 2>/dev/null || true
 	sudo env "PATH=$(PATH)" "HOME=$(HOME)" \
 		CRBAN_TEST_NFT_TABLE=crban_test \
 		CRBAN_TEST_NFT_SET=crban_addrs \
