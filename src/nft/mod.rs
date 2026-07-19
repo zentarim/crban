@@ -337,13 +337,12 @@ fn elem_op(
         let mut batch = Batch::build()?;
 
         batch.begin(seq);
-        seq = seq.wrapping_add(1);
         if !batch.next() {
             return Err(BanSetError("nft batch full after begin".into()));
         }
 
-        let nlh = ffi::nftnl_nlmsg_build_hdr(batch.current().cast(), msg_type, FAMILY, flags, seq);
         seq = seq.wrapping_add(1);
+        let nlh = ffi::nftnl_nlmsg_build_hdr(batch.current().cast(), msg_type, FAMILY, flags, seq);
         if nlh.is_null() {
             return Err(BanSetError("nftnl_nlmsg_build_hdr failed".into()));
         }
@@ -352,6 +351,7 @@ fn elem_op(
             return Err(BanSetError("nft batch full after setelem".into()));
         }
 
+        seq = seq.wrapping_add(1);
         batch.end(seq);
         if !batch.next() {
             return Err(BanSetError("nft batch full after end".into()));
