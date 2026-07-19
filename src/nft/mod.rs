@@ -123,11 +123,6 @@ impl BanSetBackend for NftTables {
     }
 }
 
-/// Host-order IPv4 `u32` → 4-byte network-order Element key.
-pub fn ipv4_key_bytes(ipv4: u32) -> [u8; 4] {
-    ipv4.to_be_bytes()
-}
-
 /// Map an `mnl_cb_run` status into [`BanSetError`], treating `idempotent_errno` as success.
 ///
 /// libmnl returns `MNL_CB_ERROR` (-1) on `NLMSG_ERROR` and stores the real code in
@@ -330,7 +325,7 @@ fn elem_op(
     unsafe {
         let mut s = alloc_set(table, set)?;
         let mut e = NftnlSetElem::alloc()?;
-        let key = ipv4_key_bytes(ipv4);
+        let key = ipv4.to_be_bytes();
         e.set(ffi::NFTNL_SET_ELEM_KEY as u16, &key)?;
         s.add_elem(e);
 
@@ -429,13 +424,6 @@ fn next_seq() -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn ipv4_key_is_network_byte_order() {
-        assert_eq!(ipv4_key_bytes(0x7f00_0001), [127, 0, 0, 1]);
-        assert_eq!(ipv4_key_bytes(0xc000_0201), [192, 0, 2, 1]);
-        assert_eq!(ipv4_key_bytes(0), [0, 0, 0, 0]);
-    }
 
     #[test]
     fn map_mnl_status_ok_on_non_negative() {
