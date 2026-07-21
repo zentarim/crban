@@ -243,19 +243,18 @@ Manual one-shot (`--config` is a filesystem path, or `-` to read Instance TOML f
 
 ```bash
 sudo crban --command exec --config /etc/crban/ssh.toml
-# Ban/Unban summary on stderr when verbose:
-sudo env RUST_LOG=info crban --command exec --config /etc/crban/ssh.toml
 
 # Sync: Unban expired + re-add Elements for currently banned (e.g. after reboot / flushed set)
 sudo crban --command sync --config /etc/crban/ssh.toml
-sudo env RUST_LOG=info crban --command sync --config /etc/crban/ssh.toml
 
 # Manual Unban of one address (Active Ban → full Unban; otherwise Element delete only)
 sudo crban --command unban --config /etc/crban/ssh.toml --ipv4 203.0.113.42
-sudo env RUST_LOG=info crban --command unban --config /etc/crban/ssh.toml --ipv4 203.0.113.42
+
+# Quieter runs (errors and warnings only):
+sudo env RUST_LOG=warn crban --command exec --config /etc/crban/ssh.toml
 ```
 
-Default log filter is `warn` on **stderr** only (`exec` / `sync` / `unban` write no stdout on success). Overlapping runs for the same Instance are serialized with a non-blocking file lock.
+Default log filter is `info` on **stderr** only (`exec` / `sync` / `unban` write no stdout on success). Overlapping runs for the same Instance are serialized with a non-blocking file lock.
 
 ### Status commands
 

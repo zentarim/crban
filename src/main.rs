@@ -33,7 +33,7 @@ fn main() -> ExitCode {
     // Default write style is never: journal capture does not want ANSI codes.
     env_logger::Builder::from_env(
         env_logger::Env::default()
-            .default_filter_or("warn")
+            .default_filter_or("info")
             .default_write_style_or("never"),
     )
     .target(env_logger::Target::Stderr)

@@ -48,7 +48,7 @@ crban is a simple Rust one-shot binary (a highly simplified fail2ban analogue) d
 
 All log output (errors, warnings, informational, debug) **must** go to **stderr**. Do not write logs to stdout. stdout is reserved for machine-readable command output (`active` / `history` TSV). `exec` and `sync` produce no stdout on success.
 
-Default log filter when `RUST_LOG` is unset: **`warn`** (via `env_logger`). Operators set `RUST_LOG=info` (or finer) for Ban/Unban/Sync summaries and routine run detail.
+Default log filter when `RUST_LOG` is unset: **`info`** (via `env_logger`), so Ban/Unban/Sync summaries and per-address Ban/Unban lines appear by default. Operators set `RUST_LOG=warn` (or `error`) to quiet routine detail, or `debug`/`trace` for finer diagnostics.
 
 ---
 
