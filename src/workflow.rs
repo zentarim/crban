@@ -9,6 +9,7 @@ use crate::config::Config;
 use crate::duration::ban_duration_secs;
 use crate::ipv4::{format_ipv4, parse_ipv4};
 use crate::ledger::{BanLedger, LedgerError, unix_secs_to_i64};
+use crate::timefmt::{TimeFormatError, date_format_from_env, format_time};
 
 /// Stderr `info` line for one Ban (key=value; SPEC logging style).
 fn ban_info_line(
@@ -17,19 +18,28 @@ fn ban_info_line(
     violations_count: u64,
     ban_clock: i64,
     duration_secs: u64,
-) -> String {
-    format!(
-        "instance={instance} ban ipv4={} violations_count={violations_count} ban_clock={ban_clock} duration_secs={duration_secs}",
+    date_format: &str,
+) -> Result<String, TimeFormatError> {
+    let ban_clock_s = format_time(ban_clock, date_format)?;
+    Ok(format!(
+        "instance={instance} ban ipv4={} violations_count={violations_count} ban_clock={ban_clock_s} duration_secs={duration_secs}",
         format_ipv4(ipv4)
-    )
+    ))
 }
 
 /// Stderr `info` line for one Unban (key=value; SPEC logging style).
-fn unban_info_line(instance: &str, ipv4: u32, unbanned_at: u64) -> String {
-    format!(
-        "instance={instance} unban ipv4={} unbanned_at={unbanned_at}",
+fn unban_info_line(
+    instance: &str,
+    ipv4: u32,
+    unbanned_at: u64,
+    date_format: &str,
+) -> Result<String, TimeFormatError> {
+    let unbanned_at_i = i64::try_from(unbanned_at).unwrap_or(i64::MAX);
+    let unbanned_at_s = format_time(unbanned_at_i, date_format)?;
+    Ok(format!(
+        "instance={instance} unban ipv4={} unbanned_at={unbanned_at_s}",
         format_ipv4(ipv4)
-    )
+    ))
 }
 
 /// Stderr `info` line when manual Unban finds no Active Ban row (`ban_clock > 0`).
@@ -93,6 +103,8 @@ pub enum WorkflowError {
     Journal(#[from] JournalError),
     #[error(transparent)]
     Ledger(#[from] LedgerError),
+    #[error(transparent)]
+    DateFormat(#[from] TimeFormatError),
 }
 
 /// Summary counters for one `exec` workflow run.
@@ -122,10 +134,11 @@ pub fn run_passes(
     now: u64,
 ) -> Result<WorkflowStats, WorkflowError> {
     ban_set.resolve()?;
+    let date_format = date_format_from_env()?;
 
-    let unbanned = unban_pass(ledger, ban_set, now)?;
+    let unbanned = unban_pass(ledger, ban_set, now, &date_format)?;
     let messages = journal.messages_in_window(&cfg.journal_unit, cfg.journal_window_secs, now)?;
-    let banned = ban_pass(cfg, ledger, ban_set, messages, now)?;
+    let banned = ban_pass(cfg, ledger, ban_set, messages, now, &date_format)?;
     Ok(WorkflowStats { unbanned, banned })
 }
 
@@ -140,6 +153,7 @@ pub fn run_manual_unban(
     ipv4: u32,
     now: u64,
 ) -> Result<(), WorkflowError> {
+    let date_format = date_format_from_env()?;
     // ADR-0004: Ban Set first; on failure do not write Unban History.
     ban_set.delete_element(ipv4)?;
 
@@ -147,7 +161,10 @@ pub fn run_manual_unban(
 
     if active_ban {
         ledger.record_unban(ipv4, now)?;
-        info!("{}", unban_info_line(ledger.instance_name(), ipv4, now));
+        info!(
+            "{}",
+            unban_info_line(ledger.instance_name(), ipv4, now, &date_format)?
+        );
     } else {
         info!("{}", unban_not_banned_info_line(&cfg.instance_name, ipv4));
     }
@@ -166,8 +183,9 @@ pub fn run_sync_passes(
     now: u64,
 ) -> Result<SyncStats, WorkflowError> {
     ban_set.resolve()?;
+    let date_format = date_format_from_env()?;
 
-    let unbanned = unban_pass(ledger, ban_set, now)?;
+    let unbanned = unban_pass(ledger, ban_set, now, &date_format)?;
     let ensured = ensure_pass(ledger, ban_set, now)?;
     Ok(SyncStats { unbanned, ensured })
 }
@@ -176,6 +194,7 @@ fn unban_pass(
     ledger: &BanLedger,
     ban_set: &mut impl BanSetBackend,
     now: u64,
+    date_format: &str,
 ) -> Result<u64, WorkflowError> {
     let expired = ledger.expired_ipv4s(now)?;
     let mut unbanned = 0u64;
@@ -183,7 +202,10 @@ fn unban_pass(
         // ADR-0004: Ban Set first; on failure do not write Unban History.
         ban_set.delete_element(ipv4)?;
         ledger.record_unban(ipv4, now)?;
-        info!("{}", unban_info_line(ledger.instance_name(), ipv4, now));
+        info!(
+            "{}",
+            unban_info_line(ledger.instance_name(), ipv4, now, date_format)?
+        );
         unbanned += 1;
     }
     Ok(unbanned)
@@ -210,6 +232,7 @@ fn ban_pass(
     ban_set: &mut impl BanSetBackend,
     messages: Vec<String>,
     now: u64,
+    date_format: &str,
 ) -> Result<u64, WorkflowError> {
     let mut counts: HashMap<u32, u64> = HashMap::new();
     let mut banned_this_run: HashSet<u32> = HashSet::new();
@@ -272,7 +295,8 @@ fn ban_pass(
                     violations_count,
                     ban_clock,
                     duration,
-                )
+                    date_format,
+                )?
             );
             banned_this_run.insert(ip);
             banned += 1;
@@ -544,7 +568,7 @@ sqlite_path = "{}"
 
     #[test]
     fn ban_info_line_includes_instance_ip_and_clock() {
-        let line = ban_info_line("ssh", ip("192.0.2.77"), 3, 1_000 + 7_200, 7_200);
+        let line = ban_info_line("ssh", ip("192.0.2.77"), 3, 1_000 + 7_200, 7_200, "%s").unwrap();
         assert_eq!(
             line,
             "instance=ssh ban ipv4=192.0.2.77 violations_count=3 ban_clock=8200 duration_secs=7200"
@@ -552,9 +576,41 @@ sqlite_path = "{}"
     }
 
     #[test]
+    fn ban_info_line_honors_date_format() {
+        let line = ban_info_line(
+            "ssh",
+            ip("192.0.2.77"),
+            1,
+            1_000_000_000,
+            3600,
+            "%Y-%m-%dT%H:%M:%SZ",
+        )
+        .unwrap();
+        assert_eq!(
+            line,
+            "instance=ssh ban ipv4=192.0.2.77 violations_count=1 ban_clock=2001-09-09T01:46:40Z duration_secs=3600"
+        );
+    }
+
+    #[test]
     fn unban_info_line_includes_instance_ip_and_unbanned_at() {
-        let line = unban_info_line("ssh", ip("198.51.100.1"), 100);
+        let line = unban_info_line("ssh", ip("198.51.100.1"), 100, "%s").unwrap();
         assert_eq!(line, "instance=ssh unban ipv4=198.51.100.1 unbanned_at=100");
+    }
+
+    #[test]
+    fn unban_info_line_honors_date_format() {
+        let line = unban_info_line(
+            "ssh",
+            ip("198.51.100.1"),
+            1_000_000_000,
+            "%Y-%m-%dT%H:%M:%SZ",
+        )
+        .unwrap();
+        assert_eq!(
+            line,
+            "instance=ssh unban ipv4=198.51.100.1 unbanned_at=2001-09-09T01:46:40Z"
+        );
     }
 
     #[test]

@@ -310,19 +310,30 @@ avoids escape sequences when stderr is captured by journald.
 .B DATE_FORMAT
 Optional
 .I strftime
-pattern for timestamp columns
+pattern for timestamps rendered in UTC:
+.IP \(bu 2
+TSV columns
 .RI ( "Unban at" ,
 .IR "Unbanned at" )
 in
 .B active
 and
 .B history
-output.
+output
+.IP \(bu 2
+Ban/Unban stderr fields
+.B ban_clock=
+and
+.B unbanned_at=
+.PP
 Does not affect
 .B Unban in
+or
+.B duration_secs=
 (always decimal seconds).
-Times are rendered in UTC.
-When unset, those cells are Unix seconds.
+When unset, the pattern is
+.BR %s
+(Unix seconds).
 An empty, non-UTF-8, or invalid pattern causes a non-zero exit.
 Example:
 .BR DATE_FORMAT='%Y\-%m\-%dT%H:%M:%SZ' .
@@ -355,6 +366,15 @@ and
 emit per-address Unban lines and a run summary;
 .B exec
 also emits per-address Ban lines.
+When
+.B DATE_FORMAT
+is set,
+.B ban_clock=
+and
+.B unbanned_at=
+in those lines use that pattern (UTC); when unset, the default pattern is
+.BR %s
+(Unix seconds).
 Drift warnings from
 .B active
 (missing Ban Set Elements) are logged on stderr.
