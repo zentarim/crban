@@ -1,4 +1,4 @@
-//! crban library: config, duration, ipv4, lock, Ban Ledger, workflow, nl_socket, nft, ipset, journal, status.
+//! crban library: config, duration, ipv4, lock, Ban Ledger, workflow, nl_socket, nft, ipset, journal, status, timefmt.
 
 pub mod config;
 pub mod duration;
@@ -10,6 +10,7 @@ pub mod lock;
 pub mod nft;
 pub mod nl_socket;
 pub mod status;
+pub mod timefmt;
 pub mod workflow;
 
 use std::collections::HashSet;

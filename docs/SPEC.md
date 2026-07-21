@@ -67,7 +67,7 @@ crban --command <exec|sync|active|history|unban> --config <path.toml> [--ipv4 <d
 - `--config` is required. Value is a filesystem path to the Instance TOML, or `-` to read Instance TOML from **stdin**.
 - `--ipv4` is required with `unban` and rejected with any other `--command`. One dotted-quad per run; invalid address fails before lock/Ban Set work.
 - `active` / `history` write a TSV table to **stdout** (header + rows). Logs and drift warnings go to **stderr**.
-- Time cells are Unix seconds by default. If `DATE_FORMAT` is set, it is a `strftime` pattern rendered in **UTC** (invalid pattern → non-zero exit).
+- Time cells and Ban/Unban log timestamps (`ban_clock=`, `unbanned_at=`) use `strftime` in **UTC**. If `DATE_FORMAT` is unset, the pattern is `%s` (Unix seconds). If set, that pattern is used (empty / invalid → non-zero exit). `duration_secs=` and `Unban in` stay decimal durations.
 - Read commands take the same per-Instance exclusive non-blocking lock as `exec` / `sync`, do not bootstrap a missing Ban Ledger, and fail if the Ban Set cannot be listed (`active` only).
 - `sync` uses the same lock and Ban Ledger bootstrap as `exec`; fail-fast on Ban Set/ledger errors; stderr `info` reports `unbanned=` and `ensured=`.
 - `unban` uses the same lock and Ban Ledger bootstrap as `exec` / `sync`; fail-fast on Ban Set/ledger errors; no stdout on success; stderr `info` only. Idempotent exit `0`: **Active Ban** (`ban_clock > 0`) → full Unban (Ban Set delete then Unban History); otherwise Ban Set delete only (no Ban Ledger rewrite).

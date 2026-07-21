@@ -1,9 +1,7 @@
 //! Status TSV commands: `active` and `history` (ADR-0006).
 
 use std::collections::HashSet;
-use std::ffi::CString;
 use std::io::{self, Write};
-use std::mem::MaybeUninit;
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -14,9 +12,8 @@ use crate::config::{Config, ConfigError};
 use crate::ipv4::format_ipv4;
 use crate::ledger::{BanLedger, LedgerError, LedgerRow};
 use crate::lock::{InstanceLock, LockError};
+use crate::timefmt::{TimeFormatError, date_format_from_env, format_time};
 use crate::workflow::{BanSetBackend, BanSetError};
-
-const DATE_FORMAT_ENV: &str = "DATE_FORMAT";
 
 /// Errors from status / TSV commands.
 #[derive(Debug, Error)]
@@ -29,8 +26,8 @@ pub enum StatusError {
     Ledger(#[from] LedgerError),
     #[error(transparent)]
     BanSet(#[from] BanSetError),
-    #[error("invalid DATE_FORMAT: {0}")]
-    DateFormat(String),
+    #[error(transparent)]
+    DateFormat(#[from] TimeFormatError),
     #[error("system clock before Unix epoch: {0}")]
     Clock(std::time::SystemTimeError),
     #[error("write stdout: {0}")]
@@ -50,64 +47,6 @@ fn unix_now_secs() -> Result<i64, StatusError> {
     Ok(i64::try_from(secs).unwrap_or(i64::MAX))
 }
 
-/// Format a Unix-seconds instant for a TSV cell.
-///
-/// Default: decimal integer. If `DATE_FORMAT` is set, treat it as a `strftime`
-/// pattern and render in UTC via libc.
-pub fn format_time_cell(unix_secs: i64, date_format: Option<&str>) -> Result<String, StatusError> {
-    match date_format {
-        None => Ok(unix_secs.to_string()),
-        Some(fmt) => strftime_utc(unix_secs, fmt),
-    }
-}
-
-fn strftime_utc(unix_secs: i64, fmt: &str) -> Result<String, StatusError> {
-    let c_fmt = CString::new(fmt)
-        .map_err(|_| StatusError::DateFormat("pattern contains interior NUL".into()))?;
-
-    // time_t is i64 on this project's Linux targets.
-    let t = unix_secs as libc::time_t;
-    let mut tm = MaybeUninit::<libc::tm>::uninit();
-    let tm_ptr = unsafe { libc::gmtime_r(&t, tm.as_mut_ptr()) };
-    if tm_ptr.is_null() {
-        return Err(StatusError::DateFormat(format!(
-            "gmtime_r failed for unix_secs={unix_secs}"
-        )));
-    }
-
-    // Grow on strftime truncation / failure (n == 0).
-    let mut buflen = 64usize;
-    for _ in 0..4 {
-        let mut buf = vec![0u8; buflen];
-        let n = unsafe {
-            libc::strftime(
-                buf.as_mut_ptr().cast::<libc::c_char>(),
-                buf.len(),
-                c_fmt.as_ptr(),
-                tm.as_ptr(),
-            )
-        };
-        if n > 0 {
-            return Ok(String::from_utf8_lossy(&buf[..n]).into_owned());
-        }
-        buflen = buflen.saturating_mul(2);
-    }
-    Err(StatusError::DateFormat(format!(
-        "strftime failed for pattern {fmt:?} (invalid or empty result)"
-    )))
-}
-
-fn date_format_from_env() -> Result<Option<String>, StatusError> {
-    match std::env::var(DATE_FORMAT_ENV) {
-        Ok(s) if s.is_empty() => Err(StatusError::DateFormat("empty string".into())),
-        Ok(s) => Ok(Some(s)),
-        Err(std::env::VarError::NotPresent) => Ok(None),
-        Err(std::env::VarError::NotUnicode(_)) => {
-            Err(StatusError::DateFormat("not valid UTF-8".into()))
-        }
-    }
-}
-
 fn write_tsv_line(out: &mut impl Write, cols: &[&str]) -> Result<(), StatusError> {
     writeln!(out, "{}", cols.join("\t"))?;
     Ok(())
@@ -117,13 +56,13 @@ fn write_active_rows(
     out: &mut impl Write,
     rows: &[LedgerRow],
     now: i64,
-    date_format: Option<&str>,
+    date_format: &str,
 ) -> Result<(), StatusError> {
     write_tsv_line(out, &["IPv4", "Violations", "Unban at", "Unban in"])?;
     for row in rows {
         let ip = format_ipv4(row.ipv4);
         let violations = row.violations_count.to_string();
-        let when = format_time_cell(row.ban_clock, date_format)?;
+        let when = format_time(row.ban_clock, date_format)?;
         let unban_in = seconds_until_unban(row.ban_clock, now).to_string();
         write_tsv_line(out, &[&ip, &violations, &when, &unban_in])?;
     }
@@ -133,13 +72,13 @@ fn write_active_rows(
 fn write_history_rows(
     out: &mut impl Write,
     rows: &[LedgerRow],
-    date_format: Option<&str>,
+    date_format: &str,
 ) -> Result<(), StatusError> {
     write_tsv_line(out, &["IPv4", "Violations", "Unbanned at"])?;
     for row in rows {
         let ip = format_ipv4(row.ipv4);
         let violations = row.violations_count.to_string();
-        let when = format_time_cell(-row.ban_clock, date_format)?;
+        let when = format_time(-row.ban_clock, date_format)?;
         write_tsv_line(out, &[&ip, &violations, &when])?;
     }
     Ok(())
@@ -159,7 +98,7 @@ pub fn run_active(
     let date_format = date_format_from_env()?;
     let now = unix_now_secs()?;
     // Print only after Ban Set+ledger succeeded (no partial TSV on failure).
-    write_active_rows(out, &rows, now, date_format.as_deref())?;
+    write_active_rows(out, &rows, now, &date_format)?;
     warn_missing_elements(&cfg.instance_name, &rows, &elements);
     Ok(())
 }
@@ -171,7 +110,7 @@ pub fn run_history(config_path: &Path, out: &mut impl Write) -> Result<(), Statu
     let ledger = BanLedger::open_existing(&cfg.sqlite_path, &cfg.instance_name)?;
     let rows = ledger.list_unban_history()?;
     let date_format = date_format_from_env()?;
-    write_history_rows(out, &rows, date_format.as_deref())?;
+    write_history_rows(out, &rows, &date_format)?;
     Ok(())
 }
 
@@ -198,26 +137,6 @@ mod tests {
     use std::collections::HashSet;
 
     #[test]
-    fn format_time_default_is_decimal() {
-        assert_eq!(format_time_cell(1_700_000_000, None).unwrap(), "1700000000");
-        assert_eq!(format_time_cell(0, None).unwrap(), "0");
-    }
-
-    #[test]
-    fn format_time_strftime_utc() {
-        // 2001-09-09 01:46:40 UTC
-        let s = format_time_cell(1_000_000_000, Some("%Y-%m-%dT%H:%M:%SZ")).unwrap();
-        assert_eq!(s, "2001-09-09T01:46:40Z");
-    }
-
-    #[test]
-    fn format_time_invalid_pattern_errors() {
-        // Empty pattern → strftime returns 0 → error (no silent fallback).
-        let err = format_time_cell(0, Some("")).unwrap_err();
-        assert!(matches!(err, StatusError::DateFormat(_)), "{err}");
-    }
-
-    #[test]
     fn seconds_until_unban_remaining_and_overdue() {
         assert_eq!(seconds_until_unban(1_000, 900), 100);
         assert_eq!(seconds_until_unban(1_000, 1_000), 0);
@@ -239,7 +158,7 @@ mod tests {
             },
         ];
         let mut buf = Vec::new();
-        write_active_rows(&mut buf, &rows, 90, None).unwrap();
+        write_active_rows(&mut buf, &rows, 90, "%s").unwrap();
         let text = String::from_utf8(buf).unwrap();
         assert_eq!(
             text,
@@ -255,7 +174,7 @@ mod tests {
             ban_clock: -1_700_000_000,
         }];
         let mut buf = Vec::new();
-        write_history_rows(&mut buf, &rows, None).unwrap();
+        write_history_rows(&mut buf, &rows, "%s").unwrap();
         let text = String::from_utf8(buf).unwrap();
         assert!(text.contains("127.0.0.1\t3\t1700000000\n"), "{text}");
     }
