@@ -65,7 +65,7 @@ One Ban applied to an IPv4 Address in an Instance; persisted as `violations_coun
 _Avoid_: offense, strike, hit (when meaning the persisted counter)
 
 **Ban Duration**:
-Time an IPv4 Address stays banned after a Ban: `ban_time_secs * ban_time_factor^violations_count`, optionally capped by `ban_time_max_secs`. `ban_time_secs` is at least 1. On Ban, Ban Clock = `now + duration` (positive). Currently banned iff `ban_clock > now`.
+Time an IPv4 Address stays banned after a Ban: `ban_time_secs * ban_time_factor^prior_violations_count` (count before this Ban), equivalently `ban_time_secs * ban_time_factor^(violations_count - 1)` after the Ban increments `violations_count`, optionally capped by `ban_time_max_secs`. First Ban equals `ban_time_secs`. `ban_time_secs` is at least 1. On Ban, Ban Clock = `now + duration` (positive). Currently banned iff `ban_clock > now`.
 _Avoid_: delay extension (as the public name), jail time
 
 **Active Ban**:
