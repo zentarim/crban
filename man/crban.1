@@ -245,7 +245,10 @@ this value
 Ban Duration base (seconds, >= 1), exponential factor (>= 1.0), and optional
 cap (seconds, >= 1 when set).
 Duration is
-.IR ban_time_secs " \(mu " ban_time_factor^violations_count ,
+.IR ban_time_secs " \(mu " ban_time_factor^prior_violations_count
+(count before this Ban; equivalently
+.IR ban_time_factor^(violations_count \- 1)
+after the Ban),
 optionally capped by
 .IR ban_time_max_secs .
 .TP

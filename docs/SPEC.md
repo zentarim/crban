@@ -235,16 +235,17 @@ Both backends are always compiled and linked (ADR-0010). Workflow talks only to 
 
 ## 9. Ban Duration
 
-After incrementing `violations_count` for this Ban:
+Using the **pre-Ban** `violations_count` (ledger value before this Ban) as the exponent:
 
 ```
 duration = ban_time_secs * ban_time_factor.pow(violations_count)
 if ban_time_max_secs is set:
   duration = min(duration, ban_time_max_secs)
+violations_count = violations_count + 1   -- or 1 if insert
 ban_clock = now + duration_as_u64_secs   -- positive i64 Ban Clock (clamp at boundary if needed)
 ```
 
-Use saturating / explicit overflow handling so duration fits in `u64` seconds before conversion to Ban Clock. When persisting `ban_clock` / `violations_count`, apply the Ban Ledger integer boundary (ADR-0003 / §6).
+Equivalently, after incrementing, duration is `ban_time_secs * ban_time_factor^(violations_count - 1)`. First Ban (prior count `0`) equals `ban_time_secs`. Use saturating / explicit overflow handling so duration fits in `u64` seconds before conversion to Ban Clock. When persisting `ban_clock` / `violations_count`, apply the Ban Ledger integer boundary (ADR-0003 / §6).
 
 ---
 
@@ -364,3 +365,4 @@ Before crban can Ban effectively, the operator must provide (outside this binary
 | [0010](./adr/0010-dual-ban-set-backends.md) | Dual Ban Set backends (nft + ipset); one trait; always linked; explicit `firewall` |
 | [0011](./adr/0011-command-unban.md) | `--command unban` with required `--ipv4`; idempotent manual Unban |
 | [0012](./adr/0012-exclude-networks.md) | `exclude_networks` Ban-only gate; Sync/`exec` do not Unban for mid-life list changes |
+| [0013](./adr/0013-ban-duration-exponent.md) | Ban Duration uses pre-Ban `violations_count` as exponent; first Ban equals `ban_time_secs`; no ledger migration |

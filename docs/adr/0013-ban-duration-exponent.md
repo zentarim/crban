@@ -1,0 +1,3 @@
+# Ban Duration uses pre-Ban `violations_count` as the exponent
+
+Ban Duration is `ban_time_secs * ban_time_factor^prior_violations_count`, optionally capped by `ban_time_max_secs`, then `violations_count` is incremented. First Ban (prior count `0`) equals `ban_time_secs` because `factor^0 = 1`. Equivalent domain form after the bump: `ban_time_secs * ban_time_factor^(violations_count - 1)`. No Ban Ledger migration: existing counts stay as-is; only when duration is computed relative to the count changes. Rejected alternative: compute duration from the post-Ban count with `^violations_count` — that made the first Ban `ban_time_secs * factor` instead of `ban_time_secs`.

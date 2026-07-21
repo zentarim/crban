@@ -1,12 +1,16 @@
 //! Ban Duration math (SPEC §9).
 
-/// Compute Ban Duration in seconds after `violations_count` has been bumped for this Ban.
+/// Compute Ban Duration in seconds from the **pre-Ban** `violations_count`.
 ///
-/// `duration = ban_time_secs * ban_time_factor.powf(violations_count)`, then optionally
-/// capped by `ban_time_max_secs`. The float result is saturated into `u64` seconds.
+/// `violations_count` is the ledger count before this Ban (the exponent). After
+/// duration is computed, the Ban pass increments it:
+/// `duration = ban_time_secs * ban_time_factor.powf(violations_count as f64)`, then
+/// optionally capped by `ban_time_max_secs`. The float result is saturated into
+/// `u64` seconds.
 ///
-/// The exponent is passed as `f64` (not `i32`) so large `violations_count` values do not
-/// truncate.
+/// First Ban (no prior Violations) passes `0` → `factor^0` → duration equals
+/// `ban_time_secs`. The exponent is cast to `f64` (not `i32`) so large counts
+/// do not truncate.
 pub fn ban_duration_secs(
     ban_time_secs: u64,
     ban_time_factor: f64,
@@ -37,21 +41,21 @@ mod tests {
     use super::*;
 
     #[test]
-    fn first_violation_is_base_times_factor() {
-        // After bump to violations_count=1: 3600 * 2^1 = 7200
-        assert_eq!(ban_duration_secs(3600, 2.0, 1, None), 7200);
-    }
-
-    #[test]
-    fn zero_violations_is_base_only() {
-        // powf(0) == 1.0 → duration == ban_time_secs
+    fn first_ban_prior_zero_is_base() {
+        // Pre-Ban count 0 → 3600 * 2^0 = 3600
         assert_eq!(ban_duration_secs(3600, 2.0, 0, None), 3600);
     }
 
     #[test]
+    fn prior_one_applies_factor_once() {
+        // Pre-Ban count 1 → 3600 * 2^1 = 7200
+        assert_eq!(ban_duration_secs(3600, 2.0, 1, None), 7200);
+    }
+
+    #[test]
     fn exponential_growth() {
-        // 3600 * 2^3 = 28800
-        assert_eq!(ban_duration_secs(3600, 2.0, 3, None), 28_800);
+        // Pre-Ban count 2 → 3600 * 2^2 = 14400 (post-Ban N=3)
+        assert_eq!(ban_duration_secs(3600, 2.0, 2, None), 14_400);
     }
 
     #[test]
@@ -66,7 +70,8 @@ mod tests {
 
     #[test]
     fn cap_not_applied_when_below() {
-        assert_eq!(ban_duration_secs(3600, 2.0, 2, Some(86400)), 14_400);
+        // Pre-Ban count 1 → 3600 * 2 = 7200
+        assert_eq!(ban_duration_secs(3600, 2.0, 1, Some(86400)), 7_200);
     }
 
     #[test]
@@ -89,7 +94,7 @@ mod tests {
 
     #[test]
     fn non_finite_raw_yields_zero() {
-        // Negative factor can yield NaN / negative; treat as 0 before optional cap.
+        // Negative factor / NaN with odd exponent yields non-finite or negative.
         assert_eq!(ban_duration_secs(100, f64::NAN, 1, None), 0);
         assert_eq!(ban_duration_secs(100, -2.0, 1, Some(50)), 0);
     }

@@ -247,14 +247,14 @@ fn ban_pass(
                 continue;
             }
 
-            let old_violations = ledger.get_row(ip)?.map(|r| r.violations_count).unwrap_or(0);
-            let violations_count = old_violations.saturating_add(1);
+            let mut violations_count = ledger.get_row(ip)?.map(|r| r.violations_count).unwrap_or(0);
             let duration = ban_duration_secs(
                 cfg.ban_time_secs,
                 cfg.ban_time_factor,
                 violations_count,
                 cfg.ban_time_max_secs,
             );
+            violations_count = violations_count.saturating_add(1);
             let ban_clock = unix_secs_to_i64(
                 now.saturating_add(duration),
                 ledger.instance_name(),
@@ -582,8 +582,8 @@ sqlite_path = "{}"
         );
         let row = ledger.get_row(target).unwrap().unwrap();
         assert_eq!(row.violations_count, 1);
-        // ban_time_secs * 2^1 = 7200
-        assert_eq!(row.ban_clock, 1_000 + 7_200);
+        // ban_time_secs * 2^0 = 3600
+        assert_eq!(row.ban_clock, 1_000 + 3_600);
     }
 
     #[test]
