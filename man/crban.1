@@ -283,7 +283,7 @@ Log filter for
 (see
 .BR LOGGING ).
 When unset, the default filter is
-.BR warn .
+.BR info .
 A bare level selects that level and above:
 .BR error ,
 .BR warn ,
@@ -291,9 +291,10 @@ A bare level selects that level and above:
 .BR debug ,
 .BR trace .
 Directive form allows per-module filters, for example
-.B RUST_LOG=crban=info
+.B RUST_LOG=crban=debug
 or
-.BR RUST_LOG=warn,crban=info .
+.BR RUST_LOG=warn
+to quiet routine Ban/Unban lines.
 .TP
 .B RUST_LOG_STYLE
 ANSI styling on stderr:
@@ -487,9 +488,8 @@ See the package README section on iptables-persistent.
 # Timer oneshot (nft or ipset Instance, depending on config)
 sudo crban \-\-command exec \-\-config /etc/crban/ssh.toml
 
-# Verbose Ban/Unban/Sync lines on stderr
-sudo env RUST_LOG=info crban \-\-command exec \-\-config /etc/crban/ssh.toml
-sudo env RUST_LOG=info crban \-\-command sync \-\-config /etc/crban/ssh.toml
+# Quieter runs (warnings and errors only)
+sudo env RUST_LOG=warn crban \-\-command exec \-\-config /etc/crban/ssh.toml
 
 # Restore Elements after reboot (pair with crban-sync@.service)
 sudo crban \-\-command sync \-\-config /etc/crban/ssh.toml

@@ -16,8 +16,8 @@ ExecStart=/usr/bin/crban --command exec --config /etc/crban/%i.toml
 # Needs Ban Set netlink (typically CAP_NET_ADMIN / root) and journal read access
 # (root, or a user in systemd-journal / adm). Narrow User=/capabilities as needed.
 StateDirectory=crban
-# Optional Ban/Unban summaries on stderr:
-# Environment=RUST_LOG=info
+# Default log filter is info (Ban/Unban lines on stderr). Quieter:
+# Environment=RUST_LOG=warn
 
 [Install]
 WantedBy=multi-user.target

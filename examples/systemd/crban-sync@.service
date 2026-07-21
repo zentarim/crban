@@ -14,8 +14,8 @@ Type=oneshot
 ExecStart=/usr/bin/crban --command sync --config /etc/crban/%i.toml
 # Needs Ban Set netlink (typically CAP_NET_ADMIN / root). No journal read required.
 StateDirectory=crban
-# Optional Unban/ensure summaries on stderr:
-# Environment=RUST_LOG=info
+# Default log filter is info (Unban/ensure lines on stderr). Quieter:
+# Environment=RUST_LOG=warn
 
 [Install]
 WantedBy=multi-user.target
