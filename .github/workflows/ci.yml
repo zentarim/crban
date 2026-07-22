@@ -28,7 +28,7 @@ jobs:
             valgrind
 
       - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@1.97.0
+        uses: dtolnay/rust-toolchain@1.97.1
         with:
           components: clippy
 
@@ -61,7 +61,7 @@ jobs:
             pkg-config
 
       - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@1.97.0
+        uses: dtolnay/rust-toolchain@1.97.1
 
       - name: Install cargo-deb
         # Keep version in sync with docker/Dockerfile.deb CARGO_DEB_VERSION
