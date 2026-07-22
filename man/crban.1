@@ -4,9 +4,10 @@ crban \- timer-driven IPv4 ban agent for nftables or ipset Ban Sets
 .SH SYNOPSIS
 .B crban
 .B \-\-command
-.IR exec | sync | active | history
-.B \-\-config
-.I PATH
+.IR exec | sync | active | history | unban
+.RI [ \-\-config " PATH "]
+.RI [ Instance flags ]
+.RI [ \-\-ipv4 " ADDR "]
 .SH DESCRIPTION
 .B crban
 is a oneshot ban agent for Linux hosts that use
@@ -18,9 +19,20 @@ It is intended to be started by a
 and exit.
 It does not run as a long-lived daemon.
 .PP
-An Instance is defined by one TOML file
-.RB ( \-\-config ).
-Each run loads that file, takes a per-Instance exclusive non-blocking file lock,
+An Instance is a named ban pipeline identity
+.RI ( instance_name ,
+Ban Set target, Ban Ledger path, and for
+.B exec
+journal/regexp/ban-duration settings).
+Configuration is merged left-to-right from optional, repeatable
+.B \-\-config
+TOML patches and Instance long flags
+(ADR-0014).
+Which fields are required depends on
+.B \-\-command
+(see
+.BR OPTIONS ).
+Each run takes a per-Instance exclusive non-blocking file lock,
 then executes the selected
 .B \-\-command
 (see
@@ -83,20 +95,119 @@ One of
 .BR exec ,
 .BR sync ,
 .BR active ,
+.BR history ,
 or
-.BR history
+.BR unban
 (see
 .BR COMMANDS ).
 There is no default.
 .TP
 .BI \-\-config " PATH"
-Required.
-Path to the Instance TOML file
-(see
-.BR CONFIGURATION ).
+Optional; repeatable.
+Path to an Instance TOML patch, or
+.B \-
+to read one patch from stdin.
+Each patch applies
+.I present keys only
+at that argv position; later sources override earlier.
+At most one
+.B \-\-config \-
+per invocation.
+Omitted when all required fields are supplied via other flags.
+.TP
+.BI \-\-instance_name " NAME"
+Instance identity and Ban Ledger table name.
+.TP
+.BI \-\-firewall " BACKEND"
+Ban Set backend:
+.B nft
+or
+.BR ipset .
+.TP
+.BI \-\-nft_table " NAME"
+nftables table name
+.RB ( ip
+family; required when
+.BR firewall=nft ).
+.TP
+.BI \-\-nft_set " NAME"
+nftables set name
+(required when
+.BR firewall=nft ).
+.TP
+.BI \-\-ipset " NAME"
+Ipset name
+(required when
+.BR firewall=ipset ).
+.TP
+.BI \-\-journal_unit " UNIT"
+systemd unit for journal filtering.
+.TP
+.BI \-\-journal_window_secs " SECS"
+Journal lookback in seconds
+.RI ( >= 1 ).
+.TP
+.BI \-\-max_occurrence_count " N"
+Ban threshold
+.RI ( >= 1 ).
+.TP
+.BI \-\-ban_time_secs " SECS"
+Base Ban Duration
+.RI ( >= 1 ).
+.TP
+.BI \-\-ban_time_factor " FACTOR"
+Exponential factor
+.RI ( >= 1.0 ).
+.TP
+.BI \-\-ban_time_max_secs " SECS"
+Optional Ban Duration cap
+.RI ( >= 1
+when set).
+.TP
+.BI \-\-regexp " PATTERN"
+Journal MESSAGE regexp with named group
+.BR ipv4 .
+.TP
+.BI \-\-sqlite_path " PATH"
+Ban Ledger SQLite database path.
+.TP
+.BI \-\-exclude_networks " CIDR"
+Excluded Network prefix; repeatable.
+First flag after a TOML list starts a new list; further flags append.
+.TP
+.BI \-\-ipv4 " ADDR"
+Required for
+.BR unban ;
+rejected for other commands.
+Dotted-quad IPv4 address.
+.TP
+.BR \-\-version
+Print version and exit.
 .TP
 .BR \-h ", " \-\-help
 Print a short help message and exit.
+.PP
+After merge,
+.B exec
+requires a full Instance;
+.B sync
+,
+.B active
+, and
+.B unban
+require
+.IR instance_name ,
+Ban Set fields, and
+.IR sqlite_path
+.RB ( unban
+also requires
+.BR \-\-ipv4 );
+.B history
+requires only
+.IR instance_name
+and
+.IR sqlite_path .
+Extra keys are ignored.
 .SH COMMANDS
 .TP
 .B exec
@@ -146,6 +257,12 @@ Columns:
 .IR Violations ,
 .IR "Unbanned at" .
 Does not open the Ban Set.
+.TP
+.B unban
+Manual Unban of one IPv4 address.
+Requires
+.BR \-\-ipv4 .
+No journal read; no stdout on success.
 .PP
 All commands use the same per-Instance exclusive non-blocking lock.
 A second run for the same Instance fails immediately rather than wait.
@@ -158,28 +275,27 @@ and
 .B history
 require an existing ledger and fail if it is absent.
 .SH CONFIGURATION
-One TOML file describes one Instance.
-Exactly one Ban Set backend is selected by
+One merged Instance configuration describes one Instance.
+Values may come from
+.B \-\-config
+TOML patches, Instance long flags, or both
+(merge order is argv left-to-right).
+A standalone TOML file may still list every field
+(timer / systemd path).
+Exactly one Ban Set backend is selected by final
 .IR firewall ;
-the other backend's keys must be absent.
-Mixing them is a config error at load time
-(not ignored, not overridden):
+keys for the opposite backend are ignored after merge
+(ADR-0014):
 .IP \(bu 2
 .BR firewall=nft :
 require
 .I nft_table
 and
-.IR nft_set ;
-.I ipset
-must not appear.
+.IR nft_set .
 .IP \(bu 2
 .BR firewall=ipset :
 require
-.IR ipset ;
-.I nft_table
-and
-.I nft_set
-must not appear.
+.IR ipset .
 .PP
 .SS Common fields
 .TP
@@ -223,6 +339,10 @@ or
 .BR skbinfo .
 Must be omitted when
 .BR firewall=nft .
+.TP
+.I exclude_networks
+Optional list of IPv4 CIDR prefixes never Banned when Occurrences reach the threshold.
+TOML array replaces the whole list; CLI flags replace-then-append per ADR-0014.
 .TP
 .I journal_unit
 systemd unit name used to filter journal entries
@@ -519,6 +639,14 @@ sudo crban \-\-command active \-\-config /etc/crban/ssh.toml
 
 # Unban History as TSV on stdout
 sudo crban \-\-command history \-\-config /etc/crban/ssh.toml
+
+# History with flags only (no \-\-config)
+sudo crban \-\-command history \\
+  \-\-instance_name ssh \-\-sqlite_path /var/lib/crban/ssh.db
+
+# Manual Unban
+sudo crban \-\-command unban \-\-config /etc/crban/ssh.toml \\
+  \-\-ipv4 203.0.113.42
 
 # Format Unban-at / Unbanned-at timestamps in UTC
 sudo env DATE_FORMAT='%Y\-%m\-%dT%H:%M:%SZ' \\

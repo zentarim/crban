@@ -1,32 +1,11 @@
 //! crban CLI entry point.
 
 use std::io::Write;
-use std::path::PathBuf;
 use std::process::ExitCode;
 
-use clap::Parser;
 use log::error;
 
-use crban::{Command, parse_ipv4, run_command};
-
-#[derive(Debug, Parser)]
-#[command(
-    name = "crban",
-    about = "Ban runner for Ban Sets (nftables or ipset) from journal matches"
-)]
-struct Cli {
-    /// Command to run (`exec`, `sync`, `active`, `history`, or `unban`)
-    #[arg(long, value_enum)]
-    command: Command,
-
-    /// Filesystem path to the Instance TOML, or `-` to read from stdin
-    #[arg(long, value_name = "PATH")]
-    config: PathBuf,
-
-    /// IPv4 address to Unban (required with `--command unban`)
-    #[arg(long, value_name = "ADDR", required_if_eq("command", "unban"))]
-    ipv4: Option<String>,
-}
+use crban::{ParseOutcome, help_text, parse_args, parse_ipv4, run_command, version_text};
 
 fn main() -> ExitCode {
     // Compact lines for journald/systemd, which already stamp each record.
@@ -43,13 +22,23 @@ fn main() -> ExitCode {
     })
     .init();
 
-    let cli = Cli::parse();
-    if cli.ipv4.is_some() && cli.command != Command::Unban {
-        error!("--ipv4 is only valid with --command unban");
-        return ExitCode::FAILURE;
-    }
+    let parsed = match parse_args(std::env::args_os()) {
+        Ok(ParseOutcome::Help) => {
+            let _ = writeln!(std::io::stdout(), "{}", help_text());
+            return ExitCode::SUCCESS;
+        }
+        Ok(ParseOutcome::Version) => {
+            let _ = writeln!(std::io::stdout(), "crban {}", version_text());
+            return ExitCode::SUCCESS;
+        }
+        Ok(ParseOutcome::Parsed(parsed)) => *parsed,
+        Err(err) => {
+            error!("{err}");
+            return ExitCode::FAILURE;
+        }
+    };
 
-    let ipv4 = match cli.ipv4 {
+    let ipv4 = match parsed.ipv4 {
         None => None,
         Some(s) => match parse_ipv4(&s) {
             Ok(n) => Some(n),
@@ -60,7 +49,15 @@ fn main() -> ExitCode {
         },
     };
 
-    match run_command(cli.command, &cli.config, ipv4) {
+    let validated = match parsed.bag.finalize(parsed.command) {
+        Ok(cfg) => cfg,
+        Err(err) => {
+            error!("{err}");
+            return ExitCode::FAILURE;
+        }
+    };
+
+    match run_command(parsed.command, validated, ipv4) {
         Ok(()) => ExitCode::SUCCESS,
         Err(err) => {
             error!("{err}");

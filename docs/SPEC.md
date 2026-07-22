@@ -10,7 +10,7 @@ crban is a simple Rust one-shot binary (a highly simplified fail2ban analogue) d
 
 ### Goals
 
-- One binary invocation processes exactly one Instance from one TOML config.
+- One binary invocation processes exactly one Instance from merged CLI and TOML configuration (ADR-0014).
 - Read journal messages for a configured unit over a lookback Journal Window.
 - Match messages with a configured regexp; capture IPv4 via named group `ipv4`.
 - Ban by adding an Element to an existing Ban Set (Nft Set via nftables, or Ipset).
@@ -55,17 +55,50 @@ Default log filter when `RUST_LOG` is unset: **`info`** (via `env_logger`), so B
 ## 3. CLI
 
 ```
-crban --command <exec|sync|active|history|unban> --config <path.toml> [--ipv4 <dotted-quad>]
+crban --command <exec|sync|active|history|unban>
+      [--config <path.toml>]...
+      [--instance_name <name>]
+      [--firewall <nft|ipset>]
+      [--nft_table <name>] [--nft_set <name>] [--ipset <name>]
+      [--journal_unit <unit>] [--journal_window_secs <n>]
+      [--max_occurrence_count <n>]
+      [--ban_time_secs <n>] [--ban_time_factor <f>] [--ban_time_max_secs <n>]
+      [--regexp <pattern>] [--sqlite_path <path>]
+      [--exclude_networks <cidr>]...
+      [--ipv4 <dotted-quad>]
 ```
 
-- `--command` is required (no default). Values:
+Flags may appear in any order; **merge order is left-to-right argv** (ADR-0014). Each `--config` applies that TOML document’s **present keys only** at that position. Later values replace earlier. CLI flags before a `--config` lose to the file; CLI flags after win. TOML format is unchanged (not OpenConnect option-line files).
+
+### Global flags
+
+- `--command` — required (no default). Values:
   - `exec` — Ban/Unban oneshot (timer path).
   - `sync` — Unban expired Active Bans, then ensure Elements for currently banned rows (ADR-0007, ADR-0008). No journal read.
   - `active` — list Active Bans from the Ban Ledger; verify Elements in the Ban Set (ADR-0006).
   - `history` — list Unban History from the Ban Ledger only.
   - `unban` — manual Unban of one IPv4 address (ADR-0011). Requires `--ipv4`. No journal read.
-- `--config` is required. Value is a filesystem path to the Instance TOML, or `-` to read Instance TOML from **stdin**.
-- `--ipv4` is required with `unban` and rejected with any other `--command`. One dotted-quad per run; invalid address fails before lock/Ban Set work.
+- `--config` — optional, repeatable. Each value is a filesystem path to an Instance TOML patch, or `-` to read one patch from **stdin**. At most one `--config -` per invocation. Omitted when all required fields are supplied via other flags.
+- `--ipv4` — required with `unban` and rejected with any other `--command`. One dotted-quad per run; invalid address fails before lock/Ban Set work.
+- `--help` / `--version` — print help or version and exit.
+
+### Instance flags (long only; no short forms)
+
+Every Instance TOML key (§4) has a CLI flag of the same name: `--instance_name`, `--firewall`, `--nft_table`, `--nft_set`, `--ipset`, `--journal_unit`, `--journal_window_secs`, `--max_occurrence_count`, `--ban_time_secs`, `--ban_time_factor`, `--ban_time_max_secs`, `--regexp`, `--sqlite_path`, `--exclude_networks`. `--exclude_networks` is repeatable (see §4). Unknown flags are rejected.
+
+### Required fields after merge
+
+| `--command` | Required after merge |
+|-------------|----------------------|
+| `exec` | Full Instance (§4 fields for timer path); `ban_time_max_secs` and `exclude_networks` optional (`exclude_networks` defaults to `[]`) |
+| `sync`, `active` | `instance_name`, Ban Set (`firewall` + backend keys), `sqlite_path` |
+| `unban` | Same as `sync` / `active`, plus `--ipv4` |
+| `history` | `instance_name`, `sqlite_path` only |
+
+Extra merged keys for leaner commands are allowed and ignored (e.g. `journal_unit` on `history`).
+
+### Command behavior (unchanged)
+
 - `active` / `history` write a TSV table to **stdout** (header + rows). Logs and drift warnings go to **stderr**.
 - Time cells and Ban/Unban log timestamps (`ban_clock=`, `unbanned_at=`) use `strftime` in **UTC**. If `DATE_FORMAT` is unset, the pattern is `%s` (Unix seconds). If set, that pattern is used (empty / invalid → non-zero exit). `duration_secs=` and `Unban in` stay decimal durations.
 - Read commands take the same per-Instance exclusive non-blocking lock as `exec` / `sync`, do not bootstrap a missing Ban Ledger, and fail if the Ban Set cannot be listed (`active` only).
@@ -74,17 +107,17 @@ crban --command <exec|sync|active|history|unban> --config <path.toml> [--ipv4 <d
 
 ---
 
-## 4. Configuration (TOML)
+## 4. Configuration (TOML and CLI)
 
-One TOML document = one Instance. Suggested field names:
+One merged Instance configuration = one Instance. Values may come from `--config` TOML patches (present keys only per file), Instance long flags (§3), or both; merge order is argv left-to-right (ADR-0014). A standalone TOML file may still contain all fields (timer / systemd path). Suggested field names:
 
-| Field | Type | Required | Description |
-|-------|------|----------|-------------|
+| Field | Type | Required for `exec` | Description |
+|-------|------|---------------------|-------------|
 | `instance_name` | string | yes | Instance identity; also Ban Ledger table name. Must match `^[A-Za-z_][A-Za-z0-9_]*$` and be at most 64 characters. |
 | `firewall` | string | yes | Ban Set realization: `"nft"` or `"ipset"`. |
-| `nft_table` | string | when `firewall = "nft"` | nftables table name (`ip` family is hardcoded). **Rejected** if `firewall = "ipset"`. |
-| `nft_set` | string | when `firewall = "nft"` | nftables set name within that table. **Rejected** if `firewall = "ipset"`. |
-| `ipset` | string | when `firewall = "ipset"` | Ipset Ban Set name. **Rejected** if `firewall = "nft"`. |
+| `nft_table` | string | when `firewall = "nft"` | nftables table name (`ip` family is hardcoded). |
+| `nft_set` | string | when `firewall = "nft"` | nftables set name within that table. |
+| `ipset` | string | when `firewall = "ipset"` | Ipset Ban Set name. |
 | `journal_unit` | string | yes | systemd unit name to filter journal entries |
 | `journal_window_secs` | u64 | yes | Journal Window lookback length in seconds; must be ≥ 1 |
 | `max_occurrence_count` | u64 | yes | Ban when in-window Occurrence count `>=` this value; must be ≥ 1 |
@@ -95,12 +128,20 @@ One TOML document = one Instance. Suggested field names:
 | `sqlite_path` | string | yes | Path to Ban Ledger database file |
 | `exclude_networks` | string array | no | Excluded Networks: IPv4 CIDR strings (`a.b.c.d/n`, `n` in `0..=32`). Bare host without `/` rejected; non-zero host bits → load error. Missing or `[]` = none. Overlaps allowed. IPv6 rejected. Ban-only gate (ADR-0012). |
 
-### Strict mutual exclusion (ADR-0010)
+For `sync`, `active`, and `unban`, only `instance_name`, Ban Set fields, and `sqlite_path` are required after merge (§3). For `history`, only `instance_name` and `sqlite_path`.
 
-- `firewall` is required: `"nft"` or `"ipset"` (no default; missing key is a load error).
-- `firewall = "nft"`: require non-empty `nft_table` and `nft_set`; reject a present `ipset` key.
-- `firewall = "ipset"`: require non-empty `ipset`; reject `nft_table` and/or `nft_set` if present.
-- Fail at load with a clear message; do not silently ignore unused keys.
+### Ban Set keys after merge (ADR-0010, ADR-0014)
+
+- `firewall` is required when a Ban Set is needed: `"nft"` or `"ipset"` (no default; missing key is an error for those commands).
+- `firewall = "nft"`: require non-empty `nft_table` and `nft_set`.
+- `firewall = "ipset"`: require non-empty `ipset`.
+- Build Ban Set identity from the **final** merged `firewall`. Keys for the opposite backend are **ignored** (no mutual-exclusion error on leftovers from patches or lean TOML).
+
+### `exclude_networks` merge (ADR-0014)
+
+- TOML array value assigns the **whole** list.
+- CLI: the first `--exclude_networks` after a TOML patch (or after an earlier list) **starts a new list**; further `--exclude_networks` flags **append** to that list.
+- Default when unset after merge: `[]`.
 
 ### Hardcoded / omitted
 
@@ -255,11 +296,12 @@ Let `now` be Unix seconds at process start.
 
 ### 10.1 Startup
 
-1. Parse CLI; load and validate TOML (`journal_window_secs`, `max_occurrence_count`, and `ban_time_secs` each ≥ 1; `ban_time_factor` ≥ 1.0; if `ban_time_max_secs` is set, it is ≥ 1; `exclude_networks` CIDR entries per §4; Ban Set keys per §4 mutual exclusion).
-2. Validate `instance_name` (`^[A-Za-z_][A-Za-z0-9_]*$`, length ≤ 64); compile regexp; ensure named group `ipv4` exists.
-3. Acquire **per-Instance file lock** at `{dir(sqlite_path)}/crban-<instance_name>.lock` (exclusive, non-blocking). If the lock is held or cannot be created → exit non-zero.
-4. Open Ban Ledger; `CREATE TABLE IF NOT EXISTS` / indexes.
-5. Resolve Ban Set from config; fail if missing or invalid (ADR-0001, ADR-0010).
+1. Walk argv left-to-right (ADR-0014): apply `--config` TOML patches (present keys only), Instance long flags, `--command`, and `--ipv4`; reject unknown flags and more than one `--config -`.
+2. Finalize merged configuration for `--command`: command-scoped required checks (§3); validate ranges (`journal_window_secs`, `max_occurrence_count`, and `ban_time_secs` each ≥ 1; `ban_time_factor` ≥ 1.0; if `ban_time_max_secs` is set, it is ≥ 1); `exclude_networks` CIDR entries per §4; Ban Set keys per §4 (opposite-backend keys ignored).
+3. Validate `instance_name` (`^[A-Za-z_][A-Za-z0-9_]*$`, length ≤ 64); for `exec`, compile regexp and ensure named group `ipv4` exists.
+4. Acquire **per-Instance file lock** at `{dir(sqlite_path)}/crban-<instance_name>.lock` (exclusive, non-blocking). If the lock is held or cannot be created → exit non-zero.
+5. Open Ban Ledger; `CREATE TABLE IF NOT EXISTS` / indexes (when the command bootstraps the ledger).
+6. Resolve Ban Set from merged config; fail if missing or invalid (ADR-0001, ADR-0010).
 
 ### 10.2 Unban pass (first — ADR-0002)
 
@@ -366,3 +408,4 @@ Before crban can Ban effectively, the operator must provide (outside this binary
 | [0011](./adr/0011-command-unban.md) | `--command unban` with required `--ipv4`; idempotent manual Unban |
 | [0012](./adr/0012-exclude-networks.md) | `exclude_networks` Ban-only gate; Sync/`exec` do not Unban for mid-life list changes |
 | [0013](./adr/0013-ban-duration-exponent.md) | Ban Duration uses pre-Ban `violations_count` as exponent; first Ban equals `ban_time_secs`; no ledger migration |
+| [0014](./adr/0014-positional-config-merge.md) | Positional argv + optional/repeatable `--config`; last-wins merge; per-command required fields; `exclude_networks` replace-then-append; ignore opposite Ban Set keys |

@@ -69,7 +69,7 @@ crban does **not** create Ban Sets or drop/reject rules. Before it can Ban, you 
 2. A systemd oneshot + timer (or equivalent) that runs `crban --command exec --config …` with enough privilege for the Ban Set backend and journal (often `CAP_NET_ADMIN` / root, and journal read access).
 3. A writable directory for `sqlite_path` and the per-Instance lock file `{dir(sqlite_path)}/crban-<instance_name>.lock`.
 
-Choose the realization with required `firewall = "nft"` or `firewall = "ipset"`. Config keys are mutually exclusive: nft needs `nft_table` / `nft_set`; ipset needs `ipset`.
+Choose the realization with required `firewall = "nft"` or `firewall = "ipset"`. For `exec`, nft needs `nft_table` / `nft_set`; ipset needs `ipset`. After merge, keys for the opposite backend are ignored (ADR-0014).
 
 Optional `exclude_networks` lists IPv4 CIDR prefixes (Excluded Networks) whose addresses are never Banned when Occurrences reach the threshold. Addresses already banned stay banned if you add them to the list later — timer `exec` and `sync` only Unban on expiry; use `--command unban` to clear manually (ADR-0012).
 
@@ -151,7 +151,7 @@ or iptables policy (not after every Ban).
 - [`examples/systemd/crban@.service`](examples/systemd/crban@.service) — oneshot template (`exec`)
 - [`examples/systemd/crban@.timer`](examples/systemd/crban@.timer) — timer template
 - [`examples/systemd/crban-sync@.service`](examples/systemd/crban-sync@.service) — boot Sync oneshot (restore Elements after reboot; add your own `After=` for Ban Set bring-up)
-- [`examples/bash-completion/crban`](examples/bash-completion/crban) — bash completion for `--command` / `--config` / `--ipv4`
+- [`examples/bash-completion/crban`](examples/bash-completion/crban) — bash completion for `--command`, `--config`, Instance long flags, and `--ipv4`
 
 ### Debian package (recommended)
 
@@ -233,16 +233,38 @@ sudo systemctl enable --now crban-sync@ssh.service
 
 CLI reference: `man crban` (source: [`man/crban.1`](man/crban.1)).
 
+### CLI and configuration merge
+
+`--command` is required. Instance settings come from optional, repeatable `--config` TOML patches and/or long flags named after each TOML key (`--instance_name`, `--firewall`, `--nft_table`, …). Merge is **left-to-right argv**: each `--config` applies present keys only; later values win; flags before a patch lose to the file, flags after win. At most one `--config -` (stdin) per run. TOML format is unchanged.
+
+Required fields after merge depend on `--command` (ADR-0014):
+
+| Command | Required |
+|---------|----------|
+| `exec` | Full Instance; `ban_time_max_secs` / `exclude_networks` optional (`exclude_networks` default `[]`) |
+| `sync`, `active` | `instance_name`, Ban Set, `sqlite_path` |
+| `unban` | Above plus `--ipv4` |
+| `history` | `instance_name`, `sqlite_path` only |
+
+`--exclude_networks` is repeatable: first flag after a TOML list starts a new list; further flags append.
+
 For the current shell only (no system install):
 
 ```bash
 source examples/bash-completion/crban
 ```
 
-Manual one-shot (`--config` is a filesystem path, or `-` to read Instance TOML from stdin):
+Manual one-shot (`--config` is optional and repeatable; path or `-` for stdin):
 
 ```bash
 sudo crban --command exec --config /etc/crban/ssh.toml
+
+# Override one field after the file
+sudo crban --command exec --config /etc/crban/ssh.toml --journal_window_secs 900
+
+# Flags only (no --config)
+sudo crban --command history \
+  --instance_name ssh --sqlite_path /var/lib/crban/ssh.db
 
 # Sync: Unban expired + re-add Elements for currently banned (e.g. after reboot / flushed set)
 sudo crban --command sync --config /etc/crban/ssh.toml

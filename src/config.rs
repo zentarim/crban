@@ -8,6 +8,7 @@ use regex::Regex;
 use serde::Deserialize;
 use thiserror::Error;
 
+use crate::Command;
 use crate::ipv4::{Ipv4Cidr, ParseIpv4CidrError};
 
 /// Maximum length of `instance_name` (SPEC §4).
@@ -37,6 +38,48 @@ impl BanSetTarget {
     }
 }
 
+/// Ledger-only Instance identity (`history`).
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct LedgerInstance {
+    pub instance_name: String,
+    pub sqlite_path: PathBuf,
+}
+
+/// Ban Set + ledger Instance identity (`sync` / `active` / `unban`).
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct BanSetInstance {
+    pub instance_name: String,
+    pub sqlite_path: PathBuf,
+    pub ban_set: BanSetTarget,
+}
+
+/// Command-scoped validated config after argv/TOML merge (ADR-0014).
+#[derive(Clone, Debug)]
+pub enum ValidatedConfig {
+    Exec(Config),
+    BanSet(BanSetInstance),
+    Ledger(LedgerInstance),
+}
+
+impl From<&Config> for LedgerInstance {
+    fn from(cfg: &Config) -> Self {
+        Self {
+            instance_name: cfg.instance_name.clone(),
+            sqlite_path: cfg.sqlite_path.clone(),
+        }
+    }
+}
+
+impl From<&Config> for BanSetInstance {
+    fn from(cfg: &Config) -> Self {
+        Self {
+            instance_name: cfg.instance_name.clone(),
+            sqlite_path: cfg.sqlite_path.clone(),
+            ban_set: cfg.ban_set.clone(),
+        }
+    }
+}
+
 /// Validated Instance configuration.
 #[derive(Clone, Debug)]
 pub struct Config {
@@ -53,27 +96,232 @@ pub struct Config {
     pub exclude_networks: Vec<Ipv4Cidr>,
 }
 
-/// Raw TOML shape before validation.
-#[derive(Debug, Deserialize)]
-struct RawConfig {
+/// Required keys for a full Instance document (presence and scalar types only).
+#[derive(Deserialize)]
+#[allow(dead_code)]
+struct FullConfigPresence {
     instance_name: String,
     firewall: String,
-    #[serde(default)]
-    nft_table: Option<String>,
-    #[serde(default)]
-    nft_set: Option<String>,
-    #[serde(default)]
-    ipset: Option<String>,
     journal_unit: String,
     journal_window_secs: u64,
     max_occurrence_count: u64,
     ban_time_secs: u64,
     ban_time_factor: f64,
-    ban_time_max_secs: Option<u64>,
     regexp: String,
     sqlite_path: String,
-    #[serde(default)]
-    exclude_networks: Vec<String>,
+}
+
+/// Raw TOML shape before validation (all fields optional for partial patches).
+#[derive(Debug, Default, Deserialize)]
+pub(crate) struct RawConfig {
+    instance_name: Option<String>,
+    firewall: Option<String>,
+    nft_table: Option<String>,
+    nft_set: Option<String>,
+    ipset: Option<String>,
+    journal_unit: Option<String>,
+    journal_window_secs: Option<u64>,
+    max_occurrence_count: Option<u64>,
+    ban_time_secs: Option<u64>,
+    ban_time_factor: Option<f64>,
+    ban_time_max_secs: Option<u64>,
+    regexp: Option<String>,
+    sqlite_path: Option<String>,
+    exclude_networks: Option<Vec<String>>,
+}
+
+/// Accumulated Instance config from argv and TOML patches (present keys only).
+#[derive(Default, Debug, Clone)]
+pub struct OptionBag {
+    pub instance_name: Option<String>,
+    pub firewall: Option<String>,
+    pub nft_table: Option<String>,
+    pub nft_set: Option<String>,
+    pub ipset: Option<String>,
+    pub journal_unit: Option<String>,
+    pub journal_window_secs: Option<u64>,
+    pub max_occurrence_count: Option<u64>,
+    pub ban_time_secs: Option<u64>,
+    pub ban_time_factor: Option<f64>,
+    pub ban_time_max_secs: Option<u64>,
+    pub regexp: Option<String>,
+    pub sqlite_path: Option<String>,
+    pub exclude_networks: Option<Vec<String>>,
+    /// After TOML assigns `exclude_networks`, the next CLI push replaces the list.
+    exclude_networks_cli_replace_next: bool,
+}
+
+impl OptionBag {
+    /// Parse TOML text and merge only keys present in the document.
+    pub fn apply_toml_text(&mut self, text: &str) -> Result<(), ConfigError> {
+        let trimmed = text.trim();
+        if trimmed.is_empty() || trimmed == "{}" {
+            return Ok(());
+        }
+        let raw: RawConfig = toml::from_str(text)?;
+        self.apply_raw(raw);
+        Ok(())
+    }
+
+    /// Merge only `Some` fields from a parsed raw config.
+    pub(crate) fn apply_raw(&mut self, raw: RawConfig) {
+        if let Some(v) = raw.instance_name {
+            self.instance_name = Some(v);
+        }
+        if let Some(v) = raw.firewall {
+            self.firewall = Some(v);
+        }
+        if let Some(v) = raw.nft_table {
+            self.nft_table = Some(v);
+        }
+        if let Some(v) = raw.nft_set {
+            self.nft_set = Some(v);
+        }
+        if let Some(v) = raw.ipset {
+            self.ipset = Some(v);
+        }
+        if let Some(v) = raw.journal_unit {
+            self.journal_unit = Some(v);
+        }
+        if let Some(v) = raw.journal_window_secs {
+            self.journal_window_secs = Some(v);
+        }
+        if let Some(v) = raw.max_occurrence_count {
+            self.max_occurrence_count = Some(v);
+        }
+        if let Some(v) = raw.ban_time_secs {
+            self.ban_time_secs = Some(v);
+        }
+        if let Some(v) = raw.ban_time_factor {
+            self.ban_time_factor = Some(v);
+        }
+        if let Some(v) = raw.ban_time_max_secs {
+            self.ban_time_max_secs = Some(v);
+        }
+        if let Some(v) = raw.regexp {
+            self.regexp = Some(v);
+        }
+        if let Some(v) = raw.sqlite_path {
+            self.sqlite_path = Some(v);
+        }
+        if let Some(v) = raw.exclude_networks {
+            self.exclude_networks = Some(v);
+            self.exclude_networks_cli_replace_next = true;
+        }
+    }
+
+    pub fn set_instance_name(&mut self, v: String) {
+        self.instance_name = Some(v);
+    }
+
+    pub fn set_firewall(&mut self, v: String) {
+        self.firewall = Some(v);
+    }
+
+    pub fn set_nft_table(&mut self, v: String) {
+        self.nft_table = Some(v);
+    }
+
+    pub fn set_nft_set(&mut self, v: String) {
+        self.nft_set = Some(v);
+    }
+
+    pub fn set_ipset(&mut self, v: String) {
+        self.ipset = Some(v);
+    }
+
+    pub fn set_journal_unit(&mut self, v: String) {
+        self.journal_unit = Some(v);
+    }
+
+    pub fn set_journal_window_secs(&mut self, v: u64) {
+        self.journal_window_secs = Some(v);
+    }
+
+    pub fn set_max_occurrence_count(&mut self, v: u64) {
+        self.max_occurrence_count = Some(v);
+    }
+
+    pub fn set_ban_time_secs(&mut self, v: u64) {
+        self.ban_time_secs = Some(v);
+    }
+
+    pub fn set_ban_time_factor(&mut self, v: f64) {
+        self.ban_time_factor = Some(v);
+    }
+
+    pub fn set_ban_time_max_secs(&mut self, v: u64) {
+        self.ban_time_max_secs = Some(v);
+    }
+
+    pub fn set_regexp(&mut self, v: String) {
+        self.regexp = Some(v);
+    }
+
+    pub fn set_sqlite_path(&mut self, v: String) {
+        self.sqlite_path = Some(v);
+    }
+
+    /// Append a CIDR; after TOML assigned `exclude_networks`, the first push replaces the list.
+    pub fn push_exclude_network(&mut self, cidr: String) {
+        if self.exclude_networks_cli_replace_next {
+            self.exclude_networks = Some(vec![cidr]);
+            self.exclude_networks_cli_replace_next = false;
+        } else {
+            self.exclude_networks
+                .get_or_insert_with(Vec::new)
+                .push(cidr);
+        }
+    }
+
+    /// Finalize merged argv/TOML for a specific `--command` (ADR-0014).
+    pub fn finalize(&self, command: Command) -> Result<ValidatedConfig, ConfigError> {
+        match command {
+            Command::Exec => Ok(ValidatedConfig::Exec(Config::from_option_bag(self)?)),
+            Command::History => Ok(ValidatedConfig::Ledger(self.finalize_ledger()?)),
+            Command::Sync | Command::Active | Command::Unban => {
+                Ok(ValidatedConfig::BanSet(self.finalize_ban_set()?))
+            }
+        }
+    }
+
+    fn finalize_ledger(&self) -> Result<LedgerInstance, ConfigError> {
+        let instance_name = self
+            .instance_name
+            .clone()
+            .ok_or(ConfigError::MissingKey("instance_name"))?;
+        validate_instance_name(&instance_name)?;
+        let sqlite_path = self
+            .sqlite_path
+            .clone()
+            .ok_or(ConfigError::MissingKey("sqlite_path"))?;
+        if sqlite_path.is_empty() {
+            return Err(ConfigError::EmptySqlitePath);
+        }
+        Ok(LedgerInstance {
+            instance_name,
+            sqlite_path: PathBuf::from(sqlite_path),
+        })
+    }
+
+    fn finalize_ban_set(&self) -> Result<BanSetInstance, ConfigError> {
+        let ledger = self.finalize_ledger()?;
+        let firewall = self
+            .firewall
+            .as_deref()
+            .ok_or(ConfigError::MissingKey("firewall"))?;
+        let ban_set = ban_set_from_raw(
+            firewall,
+            self.nft_table.as_deref(),
+            self.nft_set.as_deref(),
+            self.ipset.as_deref(),
+        )?;
+        Ok(BanSetInstance {
+            instance_name: ledger.instance_name,
+            sqlite_path: ledger.sqlite_path,
+            ban_set,
+        })
+    }
 }
 
 /// Configuration load / validation errors.
@@ -111,10 +359,6 @@ pub enum ConfigError {
     MissingNftKeys,
     #[error("firewall = \"ipset\" requires non-empty ipset")]
     MissingIpsetKey,
-    #[error("firewall = \"nft\" rejects ipset key (strict mutual exclusion)")]
-    IpsetKeyWithNft,
-    #[error("firewall = \"ipset\" rejects nft_table / nft_set (strict mutual exclusion)")]
-    NftKeysWithIpset,
     #[error("nft_table must not be empty")]
     EmptyNftTable,
     #[error("nft_set must not be empty")]
@@ -131,6 +375,8 @@ pub enum ConfigError {
         #[source]
         source: ParseIpv4CidrError,
     },
+    #[error("missing required config key: {0}")]
+    MissingKey(&'static str),
 }
 
 fn config_path_is_stdin(path: &Path) -> bool {
@@ -163,100 +409,140 @@ impl Config {
 
     /// Parse and validate Instance config TOML text.
     pub fn parse(text: &str) -> Result<Self, ConfigError> {
+        let _: FullConfigPresence = toml::from_str(text)?;
         let raw: RawConfig = toml::from_str(text)?;
         Self::from_raw(raw)
     }
 
-    fn from_raw(raw: RawConfig) -> Result<Self, ConfigError> {
-        validate_instance_name(&raw.instance_name)?;
+    /// Build a full Instance config from a merged [`OptionBag`] (all exec fields required).
+    pub fn from_option_bag(bag: &OptionBag) -> Result<Self, ConfigError> {
+        let raw = RawConfig {
+            instance_name: bag.instance_name.clone(),
+            firewall: bag.firewall.clone(),
+            nft_table: bag.nft_table.clone(),
+            nft_set: bag.nft_set.clone(),
+            ipset: bag.ipset.clone(),
+            journal_unit: bag.journal_unit.clone(),
+            journal_window_secs: bag.journal_window_secs,
+            max_occurrence_count: bag.max_occurrence_count,
+            ban_time_secs: bag.ban_time_secs,
+            ban_time_factor: bag.ban_time_factor,
+            ban_time_max_secs: bag.ban_time_max_secs,
+            regexp: bag.regexp.clone(),
+            sqlite_path: bag.sqlite_path.clone(),
+            exclude_networks: bag.exclude_networks.clone(),
+        };
+        Self::from_raw(raw)
+    }
 
-        if raw.journal_unit.is_empty() {
+    fn from_raw(raw: RawConfig) -> Result<Self, ConfigError> {
+        let instance_name = raw
+            .instance_name
+            .ok_or(ConfigError::MissingKey("instance_name"))?;
+        let firewall = raw.firewall.ok_or(ConfigError::MissingKey("firewall"))?;
+        let journal_unit = raw
+            .journal_unit
+            .ok_or(ConfigError::MissingKey("journal_unit"))?;
+        let journal_window_secs = raw
+            .journal_window_secs
+            .ok_or(ConfigError::MissingKey("journal_window_secs"))?;
+        let max_occurrence_count = raw
+            .max_occurrence_count
+            .ok_or(ConfigError::MissingKey("max_occurrence_count"))?;
+        let ban_time_secs = raw
+            .ban_time_secs
+            .ok_or(ConfigError::MissingKey("ban_time_secs"))?;
+        let ban_time_factor = raw
+            .ban_time_factor
+            .ok_or(ConfigError::MissingKey("ban_time_factor"))?;
+        let regexp_str = raw.regexp.ok_or(ConfigError::MissingKey("regexp"))?;
+        let sqlite_path = raw
+            .sqlite_path
+            .ok_or(ConfigError::MissingKey("sqlite_path"))?;
+        let ban_time_max_secs = raw.ban_time_max_secs;
+        let exclude_networks = raw.exclude_networks.unwrap_or_default();
+
+        validate_instance_name(&instance_name)?;
+
+        if journal_unit.is_empty() {
             return Err(ConfigError::EmptyJournalUnit);
         }
-        if raw.sqlite_path.is_empty() {
+        if sqlite_path.is_empty() {
             return Err(ConfigError::EmptySqlitePath);
         }
 
-        if raw.journal_window_secs < 1 {
-            return Err(ConfigError::JournalWindowSecs(raw.journal_window_secs));
+        if journal_window_secs < 1 {
+            return Err(ConfigError::JournalWindowSecs(journal_window_secs));
         }
-        if raw.max_occurrence_count < 1 {
-            return Err(ConfigError::MaxOccurrenceCount(raw.max_occurrence_count));
+        if max_occurrence_count < 1 {
+            return Err(ConfigError::MaxOccurrenceCount(max_occurrence_count));
         }
-        if raw.ban_time_secs < 1 {
-            return Err(ConfigError::BanTimeSecs(raw.ban_time_secs));
+        if ban_time_secs < 1 {
+            return Err(ConfigError::BanTimeSecs(ban_time_secs));
         }
-        if !raw.ban_time_factor.is_finite() || raw.ban_time_factor < 1.0 {
-            return Err(ConfigError::BanTimeFactor(raw.ban_time_factor));
+        if !ban_time_factor.is_finite() || ban_time_factor < 1.0 {
+            return Err(ConfigError::BanTimeFactor(ban_time_factor));
         }
-        if let Some(max) = raw.ban_time_max_secs
+        if let Some(max) = ban_time_max_secs
             && max < 1
         {
             return Err(ConfigError::BanTimeMaxSecs(max));
         }
 
-        let regexp = Regex::new(&raw.regexp)?;
+        let regexp = Regex::new(&regexp_str)?;
         if !has_named_group(&regexp, "ipv4") {
             return Err(ConfigError::MissingIpv4Group);
         }
 
-        let ban_set = ban_set_from_raw(&raw)?;
-        let exclude_networks = parse_exclude_networks(&raw.exclude_networks)?;
+        let ban_set = ban_set_from_raw(
+            &firewall,
+            raw.nft_table.as_deref(),
+            raw.nft_set.as_deref(),
+            raw.ipset.as_deref(),
+        )?;
+        let exclude_networks = parse_exclude_networks(&exclude_networks)?;
 
         Ok(Self {
-            instance_name: raw.instance_name,
+            instance_name,
             ban_set,
-            journal_unit: raw.journal_unit,
-            journal_window_secs: raw.journal_window_secs,
-            max_occurrence_count: raw.max_occurrence_count,
-            ban_time_secs: raw.ban_time_secs,
-            ban_time_factor: raw.ban_time_factor,
-            ban_time_max_secs: raw.ban_time_max_secs,
+            journal_unit,
+            journal_window_secs,
+            max_occurrence_count,
+            ban_time_secs,
+            ban_time_factor,
+            ban_time_max_secs,
             regexp,
-            sqlite_path: PathBuf::from(raw.sqlite_path),
+            sqlite_path: PathBuf::from(sqlite_path),
             exclude_networks,
         })
     }
 }
 
-fn ban_set_from_raw(raw: &RawConfig) -> Result<BanSetTarget, ConfigError> {
-    let firewall = match raw.firewall.as_str() {
-        "nft" => Firewall::Nft,
-        "ipset" => Firewall::Ipset,
-        other => return Err(ConfigError::InvalidFirewall(other.to_owned())),
-    };
-
-    let nft_table = raw.nft_table.as_deref();
-    let nft_set = raw.nft_set.as_deref();
-    let ipset = raw.ipset.as_deref();
-
+/// Build Ban Set from final `firewall`; opposite-backend keys are ignored (ADR-0014).
+fn ban_set_from_raw(
+    firewall: &str,
+    nft_table: Option<&str>,
+    nft_set: Option<&str>,
+    ipset: Option<&str>,
+) -> Result<BanSetTarget, ConfigError> {
     match firewall {
-        Firewall::Nft => {
-            if ipset.is_some() {
-                return Err(ConfigError::IpsetKeyWithNft);
-            }
-            match (nft_table, nft_set) {
-                (None, _) | (_, None) => Err(ConfigError::MissingNftKeys),
-                (Some(""), _) => Err(ConfigError::EmptyNftTable),
-                (_, Some("")) => Err(ConfigError::EmptyNftSet),
-                (Some(table), Some(set)) => Ok(BanSetTarget::Nft {
-                    table: table.to_owned(),
-                    set: set.to_owned(),
-                }),
-            }
-        }
-        Firewall::Ipset => {
-            if nft_table.is_some() || nft_set.is_some() {
-                return Err(ConfigError::NftKeysWithIpset);
-            }
-            match ipset {
-                None => Err(ConfigError::MissingIpsetKey),
-                Some("") => Err(ConfigError::EmptyIpset),
-                Some(name) => Ok(BanSetTarget::Ipset {
-                    name: name.to_owned(),
-                }),
-            }
-        }
+        "nft" => match (nft_table, nft_set) {
+            (None, _) | (_, None) => Err(ConfigError::MissingNftKeys),
+            (Some(""), _) => Err(ConfigError::EmptyNftTable),
+            (_, Some("")) => Err(ConfigError::EmptyNftSet),
+            (Some(table), Some(set)) => Ok(BanSetTarget::Nft {
+                table: table.to_owned(),
+                set: set.to_owned(),
+            }),
+        },
+        "ipset" => match ipset {
+            None => Err(ConfigError::MissingIpsetKey),
+            Some("") => Err(ConfigError::EmptyIpset),
+            Some(name) => Ok(BanSetTarget::Ipset {
+                name: name.to_owned(),
+            }),
+        },
+        other => Err(ConfigError::InvalidFirewall(other.to_owned())),
     }
 }
 
@@ -602,23 +888,30 @@ sqlite_path = "/var/lib/crban/ssh.db"
     }
 
     #[test]
-    fn reject_ipset_key_with_nft() {
+    fn opposite_backend_keys_ignored_for_nft() {
         let mut text = valid_toml();
         text.insert_str(text.find("nft_table").unwrap(), "ipset = \"crban_ssh\"\n");
-        assert!(matches!(
-            Config::parse(&text).unwrap_err(),
-            ConfigError::IpsetKeyWithNft
-        ));
+        let cfg = Config::parse(&text).unwrap();
+        assert_eq!(
+            cfg.ban_set,
+            BanSetTarget::Nft {
+                table: "filter".into(),
+                set: "crban_ssh".into(),
+            }
+        );
     }
 
     #[test]
-    fn reject_nft_keys_with_ipset_firewall() {
+    fn opposite_backend_keys_ignored_for_ipset() {
         let mut text = valid_ipset_toml();
-        text.push_str("nft_table = \"filter\"\n");
-        assert!(matches!(
-            Config::parse(&text).unwrap_err(),
-            ConfigError::NftKeysWithIpset
-        ));
+        text.push_str("nft_table = \"filter\"\nnft_set = \"crban_ssh\"\n");
+        let cfg = Config::parse(&text).unwrap();
+        assert_eq!(
+            cfg.ban_set,
+            BanSetTarget::Ipset {
+                name: "crban_ssh".into(),
+            }
+        );
     }
 
     #[test]
@@ -700,5 +993,233 @@ sqlite_path = "/var/lib/crban/ssh.db"
         );
         let err = Config::parse(&text).unwrap_err();
         assert!(matches!(err, ConfigError::ExcludeNetwork { .. }));
+    }
+
+    #[test]
+    fn option_bag_apply_toml_present_keys_only() {
+        let mut bag = OptionBag::default();
+        bag.set_instance_name("base".into());
+        bag.set_firewall("nft".into());
+        bag.set_journal_window_secs(300);
+
+        bag.apply_toml_text(
+            r#"
+instance_name = "patched"
+ban_time_secs = 7200
+"#,
+        )
+        .unwrap();
+
+        assert_eq!(bag.instance_name.as_deref(), Some("patched"));
+        assert_eq!(bag.firewall.as_deref(), Some("nft"));
+        assert_eq!(bag.journal_window_secs, Some(300));
+        assert_eq!(bag.ban_time_secs, Some(7200));
+        assert!(bag.regexp.is_none());
+    }
+
+    #[test]
+    fn option_bag_apply_empty_toml_no_changes() {
+        let mut bag = OptionBag::default();
+        bag.set_instance_name("keep".into());
+        bag.set_ban_time_secs(3600);
+
+        bag.apply_toml_text("").unwrap();
+        bag.apply_toml_text("{}").unwrap();
+        bag.apply_toml_text("   \n  ").unwrap();
+
+        assert_eq!(bag.instance_name.as_deref(), Some("keep"));
+        assert_eq!(bag.ban_time_secs, Some(3600));
+    }
+
+    #[test]
+    fn option_bag_scalar_set_replaces() {
+        let mut bag = OptionBag::default();
+        bag.set_instance_name("first".into());
+        bag.set_instance_name("second".into());
+        assert_eq!(bag.instance_name.as_deref(), Some("second"));
+    }
+
+    #[test]
+    fn option_bag_exclude_networks_cli_append_without_toml() {
+        let mut bag = OptionBag::default();
+        bag.push_exclude_network("10.0.0.0/8".into());
+        bag.push_exclude_network("192.0.2.0/24".into());
+        assert_eq!(
+            bag.exclude_networks,
+            Some(vec!["10.0.0.0/8".into(), "192.0.2.0/24".into(),])
+        );
+    }
+
+    #[test]
+    fn option_bag_exclude_networks_toml_then_cli_replace_then_append() {
+        let mut bag = OptionBag::default();
+        bag.apply_toml_text(
+            r#"exclude_networks = ["10.0.0.0/8", "192.0.2.0/24"]
+"#,
+        )
+        .unwrap();
+        assert_eq!(
+            bag.exclude_networks,
+            Some(vec!["10.0.0.0/8".into(), "192.0.2.0/24".into(),])
+        );
+
+        bag.push_exclude_network("203.0.113.0/24".into());
+        assert_eq!(bag.exclude_networks, Some(vec!["203.0.113.0/24".into()]));
+
+        bag.push_exclude_network("198.51.100.0/24".into());
+        assert_eq!(
+            bag.exclude_networks,
+            Some(vec!["203.0.113.0/24".into(), "198.51.100.0/24".into(),])
+        );
+    }
+
+    #[test]
+    fn option_bag_exclude_networks_toml_empty_then_cli_replace() {
+        let mut bag = OptionBag::default();
+        bag.apply_toml_text(
+            r#"exclude_networks = []
+"#,
+        )
+        .unwrap();
+        assert_eq!(bag.exclude_networks, Some(vec![]));
+
+        bag.push_exclude_network("10.0.0.0/8".into());
+        assert_eq!(bag.exclude_networks, Some(vec!["10.0.0.0/8".into()]));
+    }
+
+    #[test]
+    fn option_bag_sequential_toml_patches_last_wins() {
+        let mut bag = OptionBag::default();
+        bag.apply_toml_text(
+            r#"instance_name = "first"
+"#,
+        )
+        .unwrap();
+        bag.apply_toml_text(
+            r#"instance_name = "second"
+"#,
+        )
+        .unwrap();
+        assert_eq!(bag.instance_name.as_deref(), Some("second"));
+    }
+
+    fn lean_ban_set_bag() -> OptionBag {
+        let mut bag = OptionBag::default();
+        bag.set_instance_name("ssh".into());
+        bag.set_firewall("nft".into());
+        bag.set_nft_table("filter".into());
+        bag.set_nft_set("crban_ssh".into());
+        bag.set_sqlite_path("/var/lib/crban/ssh.db".into());
+        bag
+    }
+
+    #[test]
+    fn finalize_history_requires_only_ledger_fields() {
+        let mut bag = OptionBag::default();
+        bag.set_instance_name("ssh".into());
+        bag.set_sqlite_path("/var/lib/crban/ssh.db".into());
+        bag.set_firewall("nft".into());
+        bag.set_journal_unit("ssh.service".into());
+
+        let validated = bag.finalize(crate::Command::History).unwrap();
+        match validated {
+            ValidatedConfig::Ledger(ledger) => {
+                assert_eq!(ledger.instance_name, "ssh");
+                assert_eq!(ledger.sqlite_path, PathBuf::from("/var/lib/crban/ssh.db"));
+            }
+            other => panic!("expected Ledger, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn finalize_unban_succeeds_without_journal_or_regexp() {
+        let bag = lean_ban_set_bag();
+        let validated = bag.finalize(crate::Command::Unban).unwrap();
+        match validated {
+            ValidatedConfig::BanSet(inst) => {
+                assert_eq!(inst.instance_name, "ssh");
+                assert_eq!(
+                    inst.ban_set,
+                    BanSetTarget::Nft {
+                        table: "filter".into(),
+                        set: "crban_ssh".into(),
+                    }
+                );
+            }
+            other => panic!("expected BanSet, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn finalize_sync_succeeds_without_journal_or_regexp() {
+        let bag = lean_ban_set_bag();
+        assert!(matches!(
+            bag.finalize(crate::Command::Sync).unwrap(),
+            ValidatedConfig::BanSet(_)
+        ));
+    }
+
+    #[test]
+    fn finalize_exec_requires_full_fields() {
+        let bag = lean_ban_set_bag();
+        let err = bag.finalize(crate::Command::Exec).unwrap_err();
+        assert!(matches!(err, ConfigError::MissingKey("journal_unit")));
+    }
+
+    #[test]
+    fn finalize_ignores_stale_nft_keys_when_firewall_ipset() {
+        let mut bag = OptionBag::default();
+        bag.set_instance_name("ssh".into());
+        bag.set_firewall("ipset".into());
+        bag.set_ipset("crban_ssh".into());
+        bag.set_nft_table("filter".into());
+        bag.set_nft_set("stale".into());
+        bag.set_sqlite_path("/var/lib/crban/ssh.db".into());
+
+        let validated = bag.finalize(crate::Command::Sync).unwrap();
+        match validated {
+            ValidatedConfig::BanSet(inst) => {
+                assert_eq!(
+                    inst.ban_set,
+                    BanSetTarget::Ipset {
+                        name: "crban_ssh".into(),
+                    }
+                );
+            }
+            other => panic!("expected BanSet, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn finalize_ignores_stale_ipset_key_when_firewall_nft() {
+        let mut bag = lean_ban_set_bag();
+        bag.set_ipset("stale".into());
+
+        let validated = bag.finalize(crate::Command::Active).unwrap();
+        match validated {
+            ValidatedConfig::BanSet(inst) => {
+                assert_eq!(
+                    inst.ban_set,
+                    BanSetTarget::Nft {
+                        table: "filter".into(),
+                        set: "crban_ssh".into(),
+                    }
+                );
+            }
+            other => panic!("expected BanSet, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn finalize_missing_required_key_is_named() {
+        let mut bag = lean_ban_set_bag();
+        bag.instance_name = None;
+        let err = bag.finalize(crate::Command::History).unwrap_err();
+        assert!(matches!(err, ConfigError::MissingKey("instance_name")));
+
+        let mut bag = lean_ban_set_bag();
+        bag.firewall = None;
+        let err = bag.finalize(crate::Command::Unban).unwrap_err();
+        assert!(matches!(err, ConfigError::MissingKey("firewall")));
     }
 }

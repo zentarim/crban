@@ -2,13 +2,12 @@
 
 use std::collections::HashSet;
 use std::io::{self, Write};
-use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use log::warn;
 use thiserror::Error;
 
-use crate::config::{Config, ConfigError};
+use crate::config::{BanSetInstance, ConfigError, LedgerInstance};
 use crate::ipv4::format_ipv4;
 use crate::ledger::{BanLedger, LedgerError, LedgerRow};
 use crate::lock::{InstanceLock, LockError};
@@ -86,7 +85,7 @@ fn write_history_rows(
 
 /// `--command active`: list Active Bans; warn on missing Elements (ADR-0006).
 pub fn run_active(
-    cfg: &Config,
+    cfg: &BanSetInstance,
     ban_set: &mut impl BanSetBackend,
     out: &mut impl Write,
 ) -> Result<(), StatusError> {
@@ -104,8 +103,7 @@ pub fn run_active(
 }
 
 /// `--command history`: list Unban History (Ban Ledger only).
-pub fn run_history(config_path: &Path, out: &mut impl Write) -> Result<(), StatusError> {
-    let cfg = Config::load(config_path)?;
+pub fn run_history(cfg: &LedgerInstance, out: &mut impl Write) -> Result<(), StatusError> {
     let _lock = InstanceLock::acquire(&cfg.sqlite_path, &cfg.instance_name)?;
     let ledger = BanLedger::open_existing(&cfg.sqlite_path, &cfg.instance_name)?;
     let rows = ledger.list_unban_history()?;
@@ -209,6 +207,7 @@ mod integration {
     use std::env;
     use std::fs;
 
+    use crate::config::{BanSetInstance, Config, LedgerInstance};
     use crate::nft::NftTables;
 
     fn test_target() -> Option<(String, String)> {
@@ -288,6 +287,8 @@ sqlite_path = "{sqlite}"
 
         let fx = Fixture::create(table, set);
         let cfg = Config::load(&fx.config_path).unwrap();
+        let ban_cfg = BanSetInstance::from(&cfg);
+        let ledger_cfg = LedgerInstance::from(&cfg);
         let mut nft = NftTables::new(&fx.table, &fx.set).expect("construct");
         nft.resolve()
             .expect("resolve precreated set (need CAP_NET_ADMIN and existing set)");
@@ -300,7 +301,7 @@ sqlite_path = "{sqlite}"
             .expect("add Active Ban Element");
 
         let mut active_out = Vec::new();
-        run_active(&cfg, &mut nft, &mut active_out).expect("active");
+        run_active(&ban_cfg, &mut nft, &mut active_out).expect("active");
         let active_text = String::from_utf8(active_out).unwrap();
         assert!(
             active_text.starts_with("IPv4\tViolations\tUnban at\tUnban in\n"),
@@ -316,7 +317,7 @@ sqlite_path = "{sqlite}"
         );
 
         let mut history_out = Vec::new();
-        run_history(&fx.config_path, &mut history_out).expect("history");
+        run_history(&ledger_cfg, &mut history_out).expect("history");
         let history_text = String::from_utf8(history_out).unwrap();
         assert!(
             history_text.starts_with("IPv4\tViolations\tUnbanned at\n"),
@@ -335,7 +336,7 @@ sqlite_path = "{sqlite}"
         nft.delete_element(fx.active_ip)
             .expect("remove Element for drift case");
         let mut drift_out = Vec::new();
-        run_active(&cfg, &mut nft, &mut drift_out).expect("active with drift");
+        run_active(&ban_cfg, &mut nft, &mut drift_out).expect("active with drift");
         let drift_text = String::from_utf8(drift_out).unwrap();
         assert!(
             drift_text.contains("192.0.2.21\t2\t1800000000\t"),
@@ -376,10 +377,11 @@ sqlite_path = "{sqlite}"
         fs::write(&config_path, toml).unwrap();
 
         let cfg = Config::load(&config_path).unwrap();
+        let ban_cfg = BanSetInstance::from(&cfg);
         let mut nft =
             NftTables::new("crban_missing_table_zzz", "crban_missing_set_zzz").expect("construct");
         let mut out = Vec::new();
-        let err = run_active(&cfg, &mut nft, &mut out).unwrap_err();
+        let err = run_active(&ban_cfg, &mut nft, &mut out).unwrap_err();
         assert!(matches!(err, StatusError::BanSet(_)), "{err}");
         assert!(
             out.is_empty(),
