@@ -12,7 +12,7 @@ OUT_DIR="${ROOT}/target/debian"
 DOCKERFILE="${ROOT}/docker/Dockerfile.deb"
 # Keep defaults in sync with docker/Dockerfile.deb ARG defaults,
 # .github/workflows/ci.yml (cargo-deb pin), and README native install.
-RUST_VERSION="${RUST_VERSION:-1.97.0}"
+RUST_VERSION="${RUST_VERSION:-1.97.1}"
 CARGO_DEB_VERSION="${CARGO_DEB_VERSION:-3.7.0}"
 # Cargo parallel jobs inside the builder (default 10, hard cap 10).
 CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-10}"
@@ -29,7 +29,7 @@ Optional suite targets (best-effort): ubuntu:24.04, ubuntu:22.04, debian:bookwor
 Environment overrides (optional):
   PLATFORM             Docker platform (e.g. linux/arm64, linux/amd64); omit for host arch
   CARGO_BUILD_JOBS     Cargo -j jobs in the builder (default 10, max 10)
-  RUST_VERSION         (default: 1.97.0)
+  RUST_VERSION         (default: 1.97.1)
   CARGO_DEB_VERSION    (default: 3.7.0; keep in sync with Dockerfile/CI/README)
 
 Writes a fresh artifact to target/debian/ with your user ownership

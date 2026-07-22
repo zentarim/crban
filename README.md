@@ -32,7 +32,7 @@ crban trades fail2ban's breadth (many log sources, long-running daemon) for a na
 
 ## Build dependencies
 
-- Rust toolchain `1.97.0` (see `rust-toolchain.toml`)
+- Rust toolchain `1.97.1` (see `rust-toolchain.toml`)
 - `libnftnl-dev`, `libmnl-dev` (nftables + IPSET netlink FFI; pkg-config + bindgen)
 - `libsystemd-dev` (journal FFI; pkg-config + bindgen)
 - clang / libclang (bindgen)
