@@ -37,7 +37,7 @@ A Ban Clock value strictly less than zero: the negated Unix seconds of the last 
 _Avoid_: cleared ban, ban_clock = 0 (as the history marker)
 
 **Instance**:
-A named ban pipeline: one journal unit, one regexp, one Ban Set target (Nft Set or Ipset), one occurrence threshold, one ban-duration formula, and one SQLite table named after the Instance. The name matches `^[A-Za-z_][A-Za-z0-9_]*$` and is at most 64 characters.
+A named ban pipeline identity: journal source, regexp, Ban Set target (Nft Set or Ipset), occurrence threshold, ban-duration formula, and Ban Ledger table are configured together under one name. Which settings must be supplied depends on the `--command` (full fields for `exec`; Ban Set and ledger subset for `sync`, `active`, and `unban`; ledger-only for `history`). The name matches `^[A-Za-z_][A-Za-z0-9_]*$` and is at most 64 characters.
 _Avoid_: jail, filter, service (when meaning this config unit)
 
 **IPv4 Address**:

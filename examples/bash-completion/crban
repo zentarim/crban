@@ -3,6 +3,32 @@
 #   /usr/share/bash-completion/completions/crban
 # Or: source examples/bash-completion/crban
 
+_crban_instance_flags=(
+	--instance_name
+	--firewall
+	--nft_table
+	--nft_set
+	--ipset
+	--journal_unit
+	--journal_window_secs
+	--max_occurrence_count
+	--ban_time_secs
+	--ban_time_factor
+	--ban_time_max_secs
+	--regexp
+	--sqlite_path
+	--exclude_networks
+)
+
+_crban_global_flags=(
+	--command
+	--config
+	--ipv4
+	--help
+	-h
+	--version
+)
+
 _crban() {
 	local cur prev words cword
 	# Prefer bash-completion helpers when available.
@@ -32,21 +58,25 @@ _crban() {
 		COMPREPLY+=($(compgen -d -- "${cur}"))
 		return
 		;;
+	--firewall)
+		COMPREPLY=($(compgen -W "nft ipset" -- "${cur}"))
+		return
+		;;
 	esac
 
 	if [[ ${cur} == -* ]]; then
-		COMPREPLY=($(compgen -W "--command --config --ipv4 --help -h" -- "${cur}"))
+		local all_flags="${_crban_global_flags[*]} ${_crban_instance_flags[*]}"
+		COMPREPLY=($(compgen -W "${all_flags}" -- "${cur}"))
 		return
 	fi
 
 	# Suggest flags that are not already on the command line.
 	local opts=()
-	local has_command=0 has_config=0 has_ipv4=0 command_value=""
-	local w i
+	local has_command=0 has_ipv4=0 command_value=""
+	local w i flag
 	for w in "${COMP_WORDS[@]}"; do
 		case "${w}" in
 		--command) has_command=1 ;;
-		--config) has_config=1 ;;
 		--ipv4) has_ipv4=1 ;;
 		esac
 	done
@@ -56,11 +86,27 @@ _crban() {
 		fi
 	done
 	((has_command)) || opts+=(--command)
-	((has_config)) || opts+=(--config)
+	for flag in "${_crban_global_flags[@]}"; do
+		[[ ${flag} == --command ]] && continue
+		[[ ${flag} == --config ]] && opts+=(--config) && continue
+		local present=0
+		for w in "${COMP_WORDS[@]}"; do
+			[[ ${w} == "${flag}" ]] && present=1 && break
+		done
+		((present)) || opts+=("${flag}")
+	done
+	for flag in "${_crban_instance_flags[@]}"; do
+		[[ ${flag} == --exclude_networks ]] && continue
+		local present=0
+		for w in "${COMP_WORDS[@]}"; do
+			[[ ${w} == "${flag}" ]] && present=1 && break
+		done
+		((present)) || opts+=("${flag}")
+	done
+	opts+=(--exclude_networks)
 	if [[ ${command_value} == unban && ! ${has_ipv4} -eq 1 ]]; then
 		opts+=(--ipv4)
 	fi
-	opts+=(--help -h)
 
 	COMPREPLY=($(compgen -W "${opts[*]}" -- "${cur}"))
 }

@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet};
 use log::info;
 use thiserror::Error;
 
-use crate::config::Config;
+use crate::config::{BanSetInstance, Config};
 use crate::duration::ban_duration_secs;
 use crate::ipv4::{format_ipv4, parse_ipv4};
 use crate::ledger::{BanLedger, LedgerError, unix_secs_to_i64};
@@ -147,7 +147,7 @@ pub fn run_passes(
 /// Callers must already hold the Instance lock, have opened the Ban Ledger, and
 /// resolved the Ban Set. `now` is Unix seconds at run start.
 pub fn run_manual_unban(
-    cfg: &Config,
+    cfg: &BanSetInstance,
     ledger: &BanLedger,
     ban_set: &mut impl BanSetBackend,
     ipv4: u32,
@@ -177,7 +177,7 @@ pub fn run_manual_unban(
 /// Callers must already hold the Instance lock and have opened the Ban Ledger.
 /// Does not read the journal or mutate Ban Clock / `violations_count` on the ensure pass.
 pub fn run_sync_passes(
-    _cfg: &Config,
+    _cfg: &BanSetInstance,
     ledger: &BanLedger,
     ban_set: &mut impl BanSetBackend,
     now: u64,
@@ -448,6 +448,10 @@ sqlite_path = "{}"
 
     fn ip(dotted: &str) -> u32 {
         parse_ipv4(dotted).unwrap()
+    }
+
+    fn ban_inst(cfg: &Config) -> BanSetInstance {
+        BanSetInstance::from(cfg)
     }
 
     #[test]
@@ -776,7 +780,7 @@ sqlite_path = "{}"
         ban_set.elements.insert(expired);
         ban_set.elements.insert(orphan); // Ban-Set-only; Sync must leave alone
 
-        let stats = run_sync_passes(&cfg, &ledger, &mut ban_set, 100).unwrap();
+        let stats = run_sync_passes(&ban_inst(&cfg), &ledger, &mut ban_set, 100).unwrap();
         assert_eq!(stats.unbanned, 1);
         assert_eq!(stats.ensured, 1);
         assert_eq!(ledger.get_row(expired).unwrap().unwrap().ban_clock, -100);
@@ -800,7 +804,7 @@ sqlite_path = "{}"
         let mut ban_set = MockBanSet::new();
         ban_set.elements.insert(still);
 
-        let stats = run_sync_passes(&cfg, &ledger, &mut ban_set, 100).unwrap();
+        let stats = run_sync_passes(&ban_inst(&cfg), &ledger, &mut ban_set, 100).unwrap();
         assert_eq!(stats.unbanned, 0);
         assert_eq!(stats.ensured, 1);
         assert_eq!(ban_set.ops, vec![BanSetOp::Resolve, BanSetOp::Add(still)]);
@@ -818,7 +822,7 @@ sqlite_path = "{}"
         let mut ban_set = MockBanSet::new();
         ban_set.fail_add = Some(a);
 
-        let err = run_sync_passes(&cfg, &ledger, &mut ban_set, 100).unwrap_err();
+        let err = run_sync_passes(&ban_inst(&cfg), &ledger, &mut ban_set, 100).unwrap_err();
         assert!(matches!(err, WorkflowError::BanSet(_)));
         assert!(!ban_set.elements.contains(&a));
         assert!(!ban_set.elements.contains(&b));
@@ -834,7 +838,7 @@ sqlite_path = "{}"
         let mut ban_set = MockBanSet::new();
         ban_set.resolve_ok = false;
 
-        let err = run_sync_passes(&cfg, &ledger, &mut ban_set, 100).unwrap_err();
+        let err = run_sync_passes(&ban_inst(&cfg), &ledger, &mut ban_set, 100).unwrap_err();
         assert!(matches!(err, WorkflowError::BanSet(_)));
         assert_eq!(ban_set.ops, vec![BanSetOp::Resolve]);
         assert_eq!(ledger.get_row(still).unwrap().unwrap().ban_clock, 50);
@@ -849,7 +853,7 @@ sqlite_path = "{}"
         let mut ban_set = MockBanSet::new();
         ban_set.elements.insert(target);
 
-        run_manual_unban(&cfg, &ledger, &mut ban_set, target, 1_000).unwrap();
+        run_manual_unban(&ban_inst(&cfg), &ledger, &mut ban_set, target, 1_000).unwrap();
 
         assert_eq!(ban_set.ops, vec![BanSetOp::Delete(target)]);
         assert!(!ban_set.elements.contains(&target));
@@ -865,7 +869,7 @@ sqlite_path = "{}"
         let target = ip("192.0.2.101");
         let mut ban_set = MockBanSet::new();
 
-        run_manual_unban(&cfg, &ledger, &mut ban_set, target, 100).unwrap();
+        run_manual_unban(&ban_inst(&cfg), &ledger, &mut ban_set, target, 100).unwrap();
 
         assert_eq!(ban_set.ops, vec![BanSetOp::Delete(target)]);
         assert!(ledger.get_row(target).unwrap().is_none());
@@ -880,7 +884,7 @@ sqlite_path = "{}"
         ledger.record_unban(target, 100).unwrap();
         let mut ban_set = MockBanSet::new();
 
-        run_manual_unban(&cfg, &ledger, &mut ban_set, target, 200).unwrap();
+        run_manual_unban(&ban_inst(&cfg), &ledger, &mut ban_set, target, 200).unwrap();
 
         assert_eq!(ban_set.ops, vec![BanSetOp::Delete(target)]);
         let row = ledger.get_row(target).unwrap().unwrap();
@@ -896,7 +900,7 @@ sqlite_path = "{}"
         let mut ban_set = MockBanSet::new();
         ban_set.elements.insert(orphan);
 
-        run_manual_unban(&cfg, &ledger, &mut ban_set, orphan, 100).unwrap();
+        run_manual_unban(&ban_inst(&cfg), &ledger, &mut ban_set, orphan, 100).unwrap();
 
         assert_eq!(ban_set.ops, vec![BanSetOp::Delete(orphan)]);
         assert!(!ban_set.elements.contains(&orphan));
@@ -913,7 +917,8 @@ sqlite_path = "{}"
         ban_set.elements.insert(target);
         ban_set.fail_delete = Some(target);
 
-        let err = run_manual_unban(&cfg, &ledger, &mut ban_set, target, 100).unwrap_err();
+        let err =
+            run_manual_unban(&ban_inst(&cfg), &ledger, &mut ban_set, target, 100).unwrap_err();
         assert!(matches!(err, WorkflowError::BanSet(_)));
         assert_eq!(ledger.get_row(target).unwrap().unwrap().ban_clock, 500);
         assert_eq!(ledger.get_row(target).unwrap().unwrap().violations_count, 3);
@@ -1001,6 +1006,7 @@ mod integration {
     use std::fs;
 
     use super::BanSetBackend;
+    use crate::config::{BanSetInstance, Config};
     use crate::ledger::BanLedger;
     use crate::nft::NftTables;
     use crate::{RunError, run_sync, run_unban};
@@ -1108,7 +1114,9 @@ sqlite_path = "{sqlite}"
         // currently banned Element deliberately absent (drift / flushed set).
         drop(nft);
 
-        let stats = run_sync(&fx.config_path).expect("sync");
+        let cfg = Config::load(&fx.config_path).unwrap();
+        let ban_cfg = BanSetInstance::from(&cfg);
+        let stats = run_sync(&ban_cfg).expect("sync");
         assert_eq!(stats.unbanned, 1, "{stats:?}");
         assert_eq!(stats.ensured, 1, "{stats:?}");
 
@@ -1142,7 +1150,9 @@ sqlite_path = "{sqlite}"
         );
 
         // Idempotent second Sync: no further Unbans; ensure still attempted once.
-        let stats2 = run_sync(&fx.config_path).expect("sync again");
+        let cfg = Config::load(&fx.config_path).unwrap();
+        let ban_cfg = BanSetInstance::from(&cfg);
+        let stats2 = run_sync(&ban_cfg).expect("sync again");
         assert_eq!(stats2.unbanned, 0, "{stats2:?}");
         assert_eq!(stats2.ensured, 1, "{stats2:?}");
 
@@ -1179,7 +1189,9 @@ sqlite_path = "{sqlite}"
         );
         fs::write(&config_path, toml).unwrap();
 
-        let err = run_sync(&config_path).unwrap_err();
+        let cfg = Config::load(&config_path).unwrap();
+        let ban_cfg = BanSetInstance::from(&cfg);
+        let err = run_sync(&ban_cfg).unwrap_err();
         assert!(matches!(err, RunError::Workflow(_)), "{err}");
     }
 
@@ -1268,7 +1280,9 @@ sqlite_path = "{sqlite}"
             .expect("seed Active Ban Element");
         drop(nft);
 
-        run_unban(&fx.config_path, fx.active_ip).expect("unban existing");
+        let cfg = Config::load(&fx.config_path).unwrap();
+        let ban_cfg = BanSetInstance::from(&cfg);
+        run_unban(&ban_cfg, fx.active_ip).expect("unban existing");
 
         let ledger = BanLedger::open(&fx.sqlite_path, fx.instance).unwrap();
         let row = ledger.get_row(fx.active_ip).unwrap().unwrap();
@@ -1307,7 +1321,9 @@ sqlite_path = "{sqlite}"
         assert!(ledger.get_row(fx.idle_ip).unwrap().is_none());
         drop(ledger);
 
-        run_unban(&fx.config_path, fx.idle_ip).expect("unban not banned");
+        let cfg = Config::load(&fx.config_path).unwrap();
+        let ban_cfg = BanSetInstance::from(&cfg);
+        run_unban(&ban_cfg, fx.idle_ip).expect("unban not banned");
 
         let ledger = BanLedger::open(&fx.sqlite_path, fx.instance).unwrap();
         assert!(
