@@ -209,6 +209,7 @@ mod integration {
 
     use crate::config::{BanSetInstance, Config, LedgerInstance};
     use crate::nft::NftTables;
+    use crate::timefmt::{date_format_from_env, format_time};
 
     fn test_target() -> Option<(String, String)> {
         let table = env::var("CRBAN_TEST_NFT_TABLE").ok()?;
@@ -300,6 +301,10 @@ sqlite_path = "{sqlite}"
         nft.add_element(fx.active_ip)
             .expect("add Active Ban Element");
 
+        let date_format = date_format_from_env().unwrap();
+        let unban_at = format_time(1_800_000_000, &date_format).unwrap();
+        let unbanned_at = format_time(1_700_000_100, &date_format).unwrap();
+
         let mut active_out = Vec::new();
         run_active(&ban_cfg, &mut nft, &mut active_out).expect("active");
         let active_text = String::from_utf8(active_out).unwrap();
@@ -308,7 +313,7 @@ sqlite_path = "{sqlite}"
             "{active_text}"
         );
         assert!(
-            active_text.contains("192.0.2.21\t2\t1800000000\t"),
+            active_text.contains(&format!("192.0.2.21\t2\t{unban_at}\t")),
             "{active_text}"
         );
         assert!(
@@ -324,7 +329,7 @@ sqlite_path = "{sqlite}"
             "{history_text}"
         );
         assert!(
-            history_text.contains("192.0.2.22\t3\t1700000100\n"),
+            history_text.contains(&format!("192.0.2.22\t3\t{unbanned_at}\n")),
             "{history_text}"
         );
         assert!(
@@ -339,7 +344,7 @@ sqlite_path = "{sqlite}"
         run_active(&ban_cfg, &mut nft, &mut drift_out).expect("active with drift");
         let drift_text = String::from_utf8(drift_out).unwrap();
         assert!(
-            drift_text.contains("192.0.2.21\t2\t1800000000\t"),
+            drift_text.contains(&format!("192.0.2.21\t2\t{unban_at}\t")),
             "{drift_text}"
         );
 

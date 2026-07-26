@@ -430,7 +430,7 @@ avoids escape sequences when stderr is captured by journald.
 .B DATE_FORMAT
 Optional
 .I strftime
-pattern for timestamps rendered in UTC:
+pattern for timestamps rendered in host local time:
 .IP \(bu 2
 TSV columns
 .RI ( "Unban at" ,
@@ -452,11 +452,15 @@ or
 .B duration_secs=
 (always decimal seconds).
 When unset, the pattern is
-.BR %s
-(Unix seconds).
+.BR %Y\-%m\-%dT%H:%M:%S
+(local
+.BR YYYY\-MM\-DDThh:mm:ss ,
+no zone tag).
+.B DATE_FORMAT=%s
+prints raw Unix seconds.
 An empty, non-UTF-8, or invalid pattern causes a non-zero exit.
-Example:
-.BR DATE_FORMAT='%Y\-%m\-%dT%H:%M:%SZ' .
+Example (Unix seconds for scripts):
+.BR DATE_FORMAT=%s .
 .SH LOGGING
 All log output goes to
 .BR stderr .
@@ -492,9 +496,13 @@ is set,
 .B ban_clock=
 and
 .B unbanned_at=
-in those lines use that pattern (UTC); when unset, the default pattern is
-.BR %s
-(Unix seconds).
+in those lines use that pattern (host local
+.IR strftime ,
+except
+.B %s
+for Unix seconds); when unset, the default pattern is
+.BR %Y\-%m\-%dT%H:%M:%S
+(local wall clock, no zone tag).
 Drift warnings from
 .B active
 (missing Ban Set Elements) are logged on stderr.
@@ -648,8 +656,8 @@ sudo crban \-\-command history \\
 sudo crban \-\-command unban \-\-config /etc/crban/ssh.toml \\
   \-\-ipv4 203.0.113.42
 
-# Format Unban-at / Unbanned-at timestamps in UTC
-sudo env DATE_FORMAT='%Y\-%m\-%dT%H:%M:%SZ' \\
+# Optional: Unix seconds instead of local YYYY-MM-DDThh:mm:ss
+sudo env DATE_FORMAT=%s \\
   crban \-\-command active \-\-config /etc/crban/ssh.toml
 .RE
 .fi

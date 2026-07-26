@@ -100,7 +100,7 @@ Extra merged keys for leaner commands are allowed and ignored (e.g. `journal_uni
 ### Command behavior (unchanged)
 
 - `active` / `history` write a TSV table to **stdout** (header + rows). Logs and drift warnings go to **stderr**.
-- Time cells and Ban/Unban log timestamps (`ban_clock=`, `unbanned_at=`) use `strftime` in **UTC**. If `DATE_FORMAT` is unset, the pattern is `%s` (Unix seconds). If set, that pattern is used (empty / invalid → non-zero exit). `duration_secs=` and `Unban in` stay decimal durations.
+- Time cells and Ban/Unban log timestamps (`ban_clock=`, `unbanned_at=`) use `strftime` in **host local** time (ADR-0015). If `DATE_FORMAT` is unset, the pattern is `%Y-%m-%dT%H:%M:%S` (local `YYYY-MM-DDThh:mm:ss`, no zone tag). If set, that pattern is used in local time (`DATE_FORMAT=%s` → raw Unix seconds). Empty / invalid → non-zero exit. `duration_secs=` and `Unban in` stay decimal durations.
 - Read commands take the same per-Instance exclusive non-blocking lock as `exec` / `sync`, do not bootstrap a missing Ban Ledger, and fail if the Ban Set cannot be listed (`active` only).
 - `sync` uses the same lock and Ban Ledger bootstrap as `exec`; fail-fast on Ban Set/ledger errors; stderr `info` reports `unbanned=` and `ensured=`.
 - `unban` uses the same lock and Ban Ledger bootstrap as `exec` / `sync`; fail-fast on Ban Set/ledger errors; no stdout on success; stderr `info` only. Idempotent exit `0`: **Active Ban** (`ban_clock > 0`) → full Unban (Ban Set delete then Unban History); otherwise Ban Set delete only (no Ban Ledger rewrite).
@@ -409,3 +409,4 @@ Before crban can Ban effectively, the operator must provide (outside this binary
 | [0012](./adr/0012-exclude-networks.md) | `exclude_networks` Ban-only gate; Sync/`exec` do not Unban for mid-life list changes |
 | [0013](./adr/0013-ban-duration-exponent.md) | Ban Duration uses pre-Ban `violations_count` as exponent; first Ban equals `ban_time_secs`; no ledger migration |
 | [0014](./adr/0014-positional-config-merge.md) | Positional argv + optional/repeatable `--config`; last-wins merge; per-command required fields; `exclude_networks` replace-then-append; ignore opposite Ban Set keys |
+| [0015](./adr/0015-local-date-format-default.md) | Default `DATE_FORMAT` is local `YYYY-MM-DDThh:mm:ss`; `%s` escape hatch; no zone tag |
