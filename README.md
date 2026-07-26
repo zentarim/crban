@@ -287,10 +287,10 @@ sudo crban --command active --config /etc/crban/ssh.toml
 # Unban History (Ban Ledger `ban_clock < 0`); Ban Ledger only
 sudo crban --command history --config /etc/crban/ssh.toml
 
-# Optional: format TSV time columns and Ban/Unban log timestamps (UTC)
-sudo env DATE_FORMAT='%Y-%m-%dT%H:%M:%SZ' \
+# Optional: Unix seconds instead of default local YYYY-MM-DDThh:mm:ss
+sudo env DATE_FORMAT=%s \
   crban --command active --config /etc/crban/ssh.toml
-sudo env DATE_FORMAT='%Y-%m-%dT%H:%M:%SZ' \
+sudo env DATE_FORMAT=%s \
   crban --command exec --config /etc/crban/ssh.toml
 ```
 

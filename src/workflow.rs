@@ -581,18 +581,15 @@ sqlite_path = "{}"
 
     #[test]
     fn ban_info_line_honors_date_format() {
-        let line = ban_info_line(
-            "ssh",
-            ip("192.0.2.77"),
-            1,
-            1_000_000_000,
-            3600,
-            "%Y-%m-%dT%H:%M:%SZ",
-        )
-        .unwrap();
+        let ts = 1_000_000_000_i64;
+        let fmt = "%Y-%m-%dT%H:%M:%S";
+        let clock = format_time(ts, fmt).unwrap();
+        let line = ban_info_line("ssh", ip("192.0.2.77"), 1, ts, 3600, fmt).unwrap();
         assert_eq!(
             line,
-            "instance=ssh ban ipv4=192.0.2.77 violations_count=1 ban_clock=2001-09-09T01:46:40Z duration_secs=3600"
+            format!(
+                "instance=ssh ban ipv4=192.0.2.77 violations_count=1 ban_clock={clock} duration_secs=3600"
+            )
         );
     }
 
@@ -604,16 +601,13 @@ sqlite_path = "{}"
 
     #[test]
     fn unban_info_line_honors_date_format() {
-        let line = unban_info_line(
-            "ssh",
-            ip("198.51.100.1"),
-            1_000_000_000,
-            "%Y-%m-%dT%H:%M:%SZ",
-        )
-        .unwrap();
+        let ts = 1_000_000_000_i64;
+        let fmt = "%Y-%m-%dT%H:%M:%S";
+        let when = format_time(ts, fmt).unwrap();
+        let line = unban_info_line("ssh", ip("198.51.100.1"), ts as u64, fmt).unwrap();
         assert_eq!(
             line,
-            "instance=ssh unban ipv4=198.51.100.1 unbanned_at=2001-09-09T01:46:40Z"
+            format!("instance=ssh unban ipv4=198.51.100.1 unbanned_at={when}")
         );
     }
 

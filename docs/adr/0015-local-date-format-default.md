@@ -1,0 +1,3 @@
+# Local wall-clock DATE_FORMAT default
+
+Ban Clock stays Unix seconds in the Ban Ledger; only display changes. Unset `DATE_FORMAT` prints time cells and Ban/Unban log timestamps (`ban_clock=`, `unbanned_at=`) as host-local `YYYY-MM-DDThh:mm:ss` (`%Y-%m-%dT%H:%M:%S`) via local `strftime` — not UTC and not timezone-tagged. Any non-`%s` `DATE_FORMAT` override uses the same local clock. `DATE_FORMAT=%s` remains the escape hatch for raw Unix seconds (scripts/parsers). Breaking vs the prior UTC/`%s` default is intentional. Rejected: ISO 8601 with `Z`/offset, UTC-only display, space-separated date/time, and a second env var for human vs machine form.
