@@ -5,6 +5,9 @@ on:
 
 permissions:
   contents: read
+  # Required to pull ghcr.io/.../prereqs in the deb job container.
+  # Explicit permissions reset other scopes to none.
+  packages: read
 
 jobs:
   check:
