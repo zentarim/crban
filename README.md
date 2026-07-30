@@ -194,13 +194,15 @@ setup). Emulated arm64 builds are slow. With `PLATFORM` unset, the script uses
 the host architecture. amd64 and arm64 artifacts can coexist under
 `target/debian/` (stale cleanup is arch-scoped).
 
-Default and CI: `ubuntu:26.04`. Other tags (`ubuntu:24.04`, `ubuntu:22.04`,
-`debian:bookworm`, `debian:trixie`) are optional suite targets — best-effort, not required for
-every change. If `docker pull`/`build` cannot resolve `ubuntu:26.04`, the tag
-may be missing on your registry (Hub lag or mirror); CI’s `ubuntu-26.04`
-runner image is separate from Docker Hub. The Docker path packages a release
-binary only; it does not re-run Valgrind or privileged integration tests (use
-host/`make test` or CI).
+Default and CI: `ubuntu:26.04`. On `main`, GitHub Actions builds native `.deb`
+artifacts for **amd64** (`ubuntu-26.04`) and **arm64** (`ubuntu-26.04-arm`) and
+uploads them as `crban-deb-<arch>-<sha>`. Other Docker tags (`ubuntu:24.04`,
+`ubuntu:22.04`, `debian:bookworm`, `debian:trixie`) are optional suite targets —
+best-effort, not required for every change. If `docker pull`/`build` cannot
+resolve `ubuntu:26.04`, the tag may be missing on your registry (Hub lag or
+mirror); CI’s `ubuntu-26.04` / `ubuntu-26.04-arm` runner images are separate from
+Docker Hub. The Docker path packages a release binary only; it does not re-run
+Valgrind or privileged integration tests (use host/`make test` or CI).
 
 The package installs `/usr/bin/crban`, `man crban`, systemd templates, bash completion, examples under `/usr/share/doc/crban/examples/`, and a copy of the example Instance config at `/etc/crban/ssh.toml` (Debian conffile). It creates `/var/lib/crban` and does **not** enable any Instance. After install:
 

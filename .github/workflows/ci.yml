@@ -44,7 +44,15 @@ jobs:
   deb:
     if: github.ref == 'refs/heads/main'
     needs: check
-    runs-on: ubuntu-26.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-26.04
+            arch: amd64
+          - runner: ubuntu-26.04-arm
+            arch: arm64
+    runs-on: ${{ matrix.runner }}
     steps:
       - name: Checkout
         uses: actions/checkout@v6
@@ -74,6 +82,6 @@ jobs:
       - name: Upload .deb artifact
         uses: actions/upload-artifact@v6
         with:
-          name: crban-deb-${{ github.sha }}
+          name: crban-deb-${{ matrix.arch }}-${{ github.sha }}
           path: target/debian/*.deb
           if-no-files-found: error
