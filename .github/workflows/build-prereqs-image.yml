@@ -1,0 +1,138 @@
+# Build and push multi-arch crban prereqs images to GHCR (amd64 + arm64).
+#
+# Pattern (Docker + GHCR):
+#   1. Native runners build each platform and push by digest only
+#      (no arch tags; provenance/sbom off so digests are plain images).
+#   2. Merge job creates one multi-arch manifest via buildx imagetools.
+# See: https://docs.docker.com/build/ci/github-actions/multi-platform/
+#      https://docs.github.com/en/packages/managing-github-packages-using-github-actions-workflows/publishing-and-installing-a-package-with-github-actions
+#
+# Bootstrap once with workflow_dispatch before the ci deb job can pull the image.
+
+name: build-prereqs-image
+
+on:
+  push:
+    paths:
+      - "docker/Dockerfile.prereqs"
+      - ".github/workflows/build-prereqs-image.yml"
+  workflow_dispatch:
+
+env:
+  REGISTRY: ghcr.io
+  # Nested image under the repo package namespace; must be lowercase for GHCR.
+  IMAGE_NAME: ${{ github.repository }}/prereqs
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-26.04
+            platform: linux/amd64
+            arch: amd64
+          - runner: ubuntu-26.04-arm
+            platform: linux/arm64
+            arch: arm64
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Image name (lowercase)
+        run: echo "IMAGE_NAME_LC=${IMAGE_NAME,,}" >> "$GITHUB_ENV"
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push by digest
+        id: build
+        uses: docker/build-push-action@v6
+        with:
+          context: docker
+          file: docker/Dockerfile.prereqs
+          platforms: ${{ matrix.platform }}
+          # Push digest only; tags are applied in the merge job.
+          outputs: type=image,name=${{ env.REGISTRY }}/${{ env.IMAGE_NAME_LC }},push-by-digest=true,name-canonical=true,push=true
+          build-args: |
+            BASE_IMAGE=ubuntu:26.04
+            RUST_VERSION=1.97.1
+            CARGO_DEB_VERSION=3.7.0
+          cache-from: type=gha,scope=prereqs-${{ matrix.arch }}
+          cache-to: type=gha,mode=max,scope=prereqs-${{ matrix.arch }}
+          # Attestations wrap the image in a manifest list and break
+          # imagetools merge of per-arch digests; keep the package page clean.
+          provenance: false
+          sbom: false
+
+      - name: Export digest
+        run: |
+          mkdir -p /tmp/digests
+          digest="${{ steps.build.outputs.digest }}"
+          touch "/tmp/digests/${digest#sha256:}"
+
+      - name: Upload digest
+        uses: actions/upload-artifact@v6
+        with:
+          name: digests-${{ matrix.arch }}
+          path: /tmp/digests/*
+          if-no-files-found: error
+          retention-days: 1
+
+  merge:
+    needs: build
+    runs-on: ubuntu-26.04
+    steps:
+      - name: Image name (lowercase)
+        run: echo "IMAGE_NAME_LC=${IMAGE_NAME,,}" >> "$GITHUB_ENV"
+
+      - name: Download digests
+        uses: actions/download-artifact@v6
+        with:
+          path: /tmp/digests
+          pattern: digests-*
+          merge-multiple: true
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Docker meta
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME_LC }}
+          tags: |
+            type=raw,value=ubuntu-26.04
+            type=sha,prefix=ubuntu-26.04-,format=long
+
+      - name: Create multi-arch manifest
+        working-directory: /tmp/digests
+        run: |
+          set -euo pipefail
+          docker buildx imagetools create \
+            $(jq -cr '.tags | map("-t " + .) | join(" ")' <<< "$DOCKER_METADATA_OUTPUT_JSON") \
+            $(printf '${{ env.REGISTRY }}/${{ env.IMAGE_NAME_LC }}@sha256:%s ' *)
+
+      - name: Inspect image
+        run: |
+          docker buildx imagetools inspect \
+            "${{ env.REGISTRY }}/${{ env.IMAGE_NAME_LC }}:ubuntu-26.04"
