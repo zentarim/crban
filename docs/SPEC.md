@@ -161,7 +161,7 @@ journal_window_secs = 600
 max_occurrence_count = 5
 ban_time_secs = 3600
 ban_time_factor = 2.0
-ban_time_max_secs = 86400
+ban_time_max_secs = 604800
 regexp = 'Failed password for .* from (?<ipv4>\\d+\\.\\d+\\.\\d+\\.\\d+) port \\d+'
 sqlite_path = "/var/lib/crban/ssh.db"
 ```
@@ -177,7 +177,7 @@ journal_window_secs = 600
 max_occurrence_count = 5
 ban_time_secs = 3600
 ban_time_factor = 2.0
-ban_time_max_secs = 86400
+ban_time_max_secs = 604800
 regexp = 'Failed password for .* from (?<ipv4>\\d+\\.\\d+\\.\\d+\\.\\d+) port \\d+'
 sqlite_path = "/var/lib/crban/ssh.db"
 ```
