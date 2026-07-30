@@ -53,28 +53,16 @@ jobs:
           - runner: ubuntu-26.04-arm
             arch: arm64
     runs-on: ${{ matrix.runner }}
+    # Requires ghcr.io/<owner>/<repo>/prereqs:ubuntu-26.04 (build-prereqs-image.yml).
+    # GHCR image names are lowercase; repository is already lowercase for this project.
+    container:
+      image: ghcr.io/${{ github.repository }}/prereqs:ubuntu-26.04
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
     steps:
       - name: Checkout
         uses: actions/checkout@v6
-
-      - name: Install build dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y \
-            clang \
-            libclang-dev \
-            libmnl-dev \
-            libnftnl-dev \
-            libsystemd-dev \
-            pkg-config
-
-      - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@1.97.1
-
-      - name: Install cargo-deb
-        # Keep version in sync with docker/Dockerfile.deb CARGO_DEB_VERSION
-        # and README native install (and docker/build-deb.sh default).
-        run: cargo install cargo-deb --version 3.7.0 --locked
 
       - name: Build .deb
         run: cargo deb

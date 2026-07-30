@@ -3,6 +3,9 @@
 # Architecture is selected by the host wrapper (docker build --platform via
 # PLATFORM in ./docker/build-deb.sh); no Dockerfile ARG is required for arch.
 #
+# Self-contained for local/suite builds. CI packaging uses the cached GHCR
+# image from docker/Dockerfile.prereqs instead (see build-prereqs-image.yml).
+#
 # Usage (prefer the host wrapper):
 #   ./docker/build-deb.sh [BASE_IMAGE]
 #   make docker-deb BASE_IMAGE=ubuntu:22.04
