@@ -2,6 +2,8 @@
 
 A systemd-timer-driven ban runner that reads journal lines, counts IPv4 matches, and adds or removes addresses from Ban Sets (nftables or ipset).
 
+The basic usage is protecting an SSH server from brute-force logins; the packaged examples and default Instance (`ssh`) are built around that. The same pattern works for other journal-backed services.
+
 Use repo-root `tmp/` for local scratch (plans, drafts, etc.); it is gitignored.
 
 ## Why crban
