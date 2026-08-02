@@ -43,7 +43,7 @@ ensure-cargo-valgrind:
 unit-test: ensure-cargo-valgrind
 	cargo valgrind test
 
-# Creates Ban Set fixtures if missing (see README Integration tests):
+# Creates Ban Set fixtures if missing (see docs/testing.md):
 #   nft: crban_test / crban_addrs
 #   ipset: crban_test (plain) and crban_test_timeout (timeout 5; name = ${CRBAN_TEST_IPSET}_timeout)
 test:
