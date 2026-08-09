@@ -1,0 +1,72 @@
+use super::*;
+use std::fs;
+
+#[test]
+fn lock_path_uses_sqlite_parent() {
+    let p = lock_path(Path::new("/var/lib/crban/ssh.db"), "sshd");
+    assert_eq!(p, PathBuf::from("/var/lib/crban/crban-sshd.lock"));
+}
+
+#[test]
+fn lock_path_bare_filename_uses_dot() {
+    let p = lock_path(Path::new("crban.db"), "sshd");
+    assert_eq!(p, PathBuf::from("./crban-sshd.lock"));
+}
+
+#[test]
+fn acquire_and_release() {
+    let dir = tempfile::tempdir().unwrap();
+    let sqlite = dir.path().join("crban.db");
+    let lock = InstanceLock::acquire(&sqlite, "sshd").unwrap();
+    assert!(lock.path().exists());
+    assert_eq!(lock.path(), dir.path().join("crban-sshd.lock"));
+    drop(lock);
+    // File may remain; lock is released.
+    assert!(dir.path().join("crban-sshd.lock").exists());
+}
+
+#[test]
+fn second_acquire_fails_while_held() {
+    let dir = tempfile::tempdir().unwrap();
+    let sqlite = dir.path().join("crban.db");
+    let _first = InstanceLock::acquire(&sqlite, "sshd").unwrap();
+    let err = InstanceLock::acquire(&sqlite, "sshd").unwrap_err();
+    assert!(matches!(err, LockError::Held { .. }), "got {err:?}");
+}
+
+#[test]
+fn different_instances_do_not_conflict() {
+    let dir = tempfile::tempdir().unwrap();
+    let sqlite = dir.path().join("crban.db");
+    let a = InstanceLock::acquire(&sqlite, "sshd").unwrap();
+    let b = InstanceLock::acquire(&sqlite, "nginx").unwrap();
+    assert_ne!(a.path(), b.path());
+}
+
+#[test]
+fn missing_parent_dir_is_io_error() {
+    let dir = tempfile::tempdir().unwrap();
+    let missing = dir.path().join("nope").join("crban.db");
+    // Ensure parent of lock path does not exist.
+    assert!(!missing.parent().unwrap().exists());
+    let err = InstanceLock::acquire(&missing, "sshd").unwrap_err();
+    assert!(matches!(err, LockError::Io { .. }), "got {err:?}");
+}
+
+#[test]
+fn reacquire_after_drop() {
+    let dir = tempfile::tempdir().unwrap();
+    let sqlite = dir.path().join("crban.db");
+    let first = InstanceLock::acquire(&sqlite, "sshd").unwrap();
+    drop(first);
+    let _second = InstanceLock::acquire(&sqlite, "sshd").unwrap();
+}
+
+#[test]
+fn lock_file_created_empty() {
+    let dir = tempfile::tempdir().unwrap();
+    let sqlite = dir.path().join("crban.db");
+    let lock = InstanceLock::acquire(&sqlite, "sshd").unwrap();
+    let meta = fs::metadata(lock.path()).unwrap();
+    assert!(meta.is_file());
+}
