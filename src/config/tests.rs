@@ -74,8 +74,10 @@ fn parse_ipset_firewall() {
 fn shipped_ssh_examples_parse_and_match_failed_password() {
     let nft = include_str!("../../examples/ssh-nft.toml");
     let ipset = include_str!("../../examples/ssh-ipset.toml");
+    let half_day = include_str!("../../examples/ssh-ipset-half-day.toml");
     let cfg = Config::parse(nft).expect("ssh-nft.toml");
     Config::parse(ipset).expect("ssh-ipset.toml");
+    Config::parse(half_day).expect("ssh-ipset-half-day.toml");
     let line = "Failed password for root from 176.53.159.197 port 1758 ssh2";
     let caps = cfg.regexp.captures(line).expect("Failed password line");
     assert_eq!(&caps["ipv4"], "176.53.159.197");

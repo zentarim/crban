@@ -393,10 +393,18 @@ paired with
 .IR /usr/share/doc/crban/examples/ssh\-ipset.toml
 paired with
 .IR ssh.iptables
+.IP \(bu 2
+.IR /usr/share/doc/crban/examples/ssh\-ipset\-half\-day.toml
+paired with
+.IR ssh\-ipset\-half\-day.iptables
 .PP
 The Debian package also installs the nft example as the conffile
 .IR /etc/crban/ssh.toml
-(copy or replace for Ipset Instances).
+and the half-day Ipset example as
+.IR /etc/crban/ssh\-ipset\-half\-day.toml
+(copy or replace
+.I ssh.toml
+for other Ipset Instances).
 .SH ENVIRONMENT
 .TP
 .B RUST_LOG

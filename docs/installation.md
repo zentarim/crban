@@ -74,6 +74,8 @@ operator-owned set shape or nft policy (not after every Ban).
 
 - [`examples/ssh-ipset.toml`](../examples/ssh-ipset.toml) — Instance config with `firewall = "ipset"`
 - [`examples/ssh.iptables`](../examples/ssh.iptables) — create `crban_ssh` + INPUT drop match
+- [`examples/ssh-ipset-half-day.toml`](../examples/ssh-ipset-half-day.toml) — Ipset Instance for hourly pauses between login attempts (half-day Journal Window, one-day first Ban)
+- [`examples/ssh-ipset-half-day.iptables`](../examples/ssh-ipset-half-day.iptables) — create `crban_ssh_half_day` + INPUT drop match
 
 ```bash
 sudo sh examples/ssh.iptables
@@ -133,6 +135,8 @@ or iptables policy (not after every Ban).
 - [`examples/ssh.nft`](../examples/ssh.nft) — nftables table / set / drop rule for that Instance
 - [`examples/ssh-ipset.toml`](../examples/ssh-ipset.toml) — Instance config (ipset path)
 - [`examples/ssh.iptables`](../examples/ssh.iptables) — ipset + iptables drop for that Instance
+- [`examples/ssh-ipset-half-day.toml`](../examples/ssh-ipset-half-day.toml) — Instance config (ipset, half-day Journal Window; hourly pauses between attempts)
+- [`examples/ssh-ipset-half-day.iptables`](../examples/ssh-ipset-half-day.iptables) — ipset + iptables drop for the half-day Journal Window Instance
 - [`examples/systemd/crban@.service`](../examples/systemd/crban@.service) — oneshot template (`exec`)
 - [`examples/systemd/crban@.timer`](../examples/systemd/crban@.timer) — timer template
 - [`examples/systemd/crban-sync@.service`](../examples/systemd/crban-sync@.service) — boot Sync oneshot (restore Elements after reboot; add your own `After=` for Ban Set bring-up)
@@ -194,11 +198,13 @@ binary only; it does not re-run Valgrind or privileged integration tests (use
 host/`make test` or CI). The `check` job stays on the runner VM (nftables /
 ipset / Valgrind), not in the prereqs container.
 
-The package installs `/usr/bin/crban`, `man crban`, systemd templates, bash completion, examples under `/usr/share/doc/crban/examples/`, and a copy of the example Instance config at `/etc/crban/ssh.toml` (Debian conffile). It creates `/var/lib/crban` and does **not** enable any Instance. After install:
+The package installs `/usr/bin/crban`, `man crban`, systemd templates, bash completion, examples under `/usr/share/doc/crban/examples/`, and example Instance configs at `/etc/crban/ssh.toml` (nft) and `/etc/crban/ssh-ipset-half-day.toml` (ipset half-day Journal Window) as Debian conffiles. It creates `/var/lib/crban` and does **not** enable any Instance. After install:
 
 ```bash
 # adjust /etc/crban/ssh.toml; create Ban Set + drop rule
 #   nft: examples/ssh.nft   |   ipset: examples/ssh-ipset.toml + examples/ssh.iptables
+# half-day ipset alternative (hourly pauses between attempts): /etc/crban/ssh-ipset-half-day.toml + examples/ssh-ipset-half-day.iptables
+#   then enable crban@ssh-ipset-half-day.timer / crban-sync@ssh-ipset-half-day.service instead
 # optional: drop-in After= for Ban Set bring-up (nftables.service, ipset, …)
 sudo systemctl enable --now crban@ssh.timer
 sudo systemctl enable --now crban-sync@ssh.service
@@ -212,6 +218,7 @@ sudo systemctl enable --now crban-sync@ssh.service
 sudo install -m755 target/release/crban /usr/bin/crban
 sudo install -d /etc/crban /var/lib/crban
 sudo install -m644 examples/ssh-nft.toml /etc/crban/ssh.toml
+sudo install -m644 examples/ssh-ipset-half-day.toml /etc/crban/ssh-ipset-half-day.toml
 sudo install -m644 examples/systemd/crban@.service /usr/lib/systemd/system/
 sudo install -m644 examples/systemd/crban@.timer /usr/lib/systemd/system/
 sudo install -m644 examples/systemd/crban-sync@.service /usr/lib/systemd/system/
