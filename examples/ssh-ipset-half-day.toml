@@ -1,0 +1,22 @@
+# Example Instance config for ssh via Ipset with a half-day Journal Window
+# and a one-day first Ban (SPEC §4, ADR-0010).
+# One possible profile when login attempts are spaced about an hour apart;
+# not the common burst case covered by examples/ssh-ipset.toml.
+# Pair with examples/ssh-ipset-half-day.iptables. Adjust paths, set name, and regexp for your host.
+# Do not enable both as Instance ssh on the same host (they share the Ban
+# Ledger lock crban-ssh.lock).
+# Optional persistence: iptables-persistent + ipset-persistent (see README / SPEC §13).
+
+instance_name = "ssh"
+firewall = "ipset"
+ipset = "crban_ssh_half_day"
+journal_unit = "ssh.service"
+journal_window_secs = 43200
+max_occurrence_count = 12
+ban_time_secs = 86400
+ban_time_factor = 2.0
+ban_time_max_secs = 604800
+regexp = 'Failed password for .* from (?<ipv4>\d+\.\d+\.\d+\.\d+) port \d+'
+sqlite_path = "/var/lib/crban/ssh-daily.db"
+# Optional Excluded Networks (Ban-only; Sync/exec do not Unban list changes — ADR-0012):
+# exclude_networks = ["10.0.0.0/8", "192.0.2.0/24"]
