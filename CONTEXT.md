@@ -1,11 +1,19 @@
-# crban
+# CrustyBan
 
 A systemd-timer-driven ban runner that reads journal lines, counts IPv4 matches, and adds or removes addresses from Ban Sets (nftables or ipset).
 
 ## Language
 
+**CrustyBan**:
+The full name of this project.
+_Avoid_: using crban as the product name in prose
+
+**crban**:
+The short name of this project.
+_Avoid_: using CrustyBan as the short name
+
 **Ban Set**:
-The operator-owned collection of banned IPv4 addresses that crban mutates for an Instance. Realized as either an Nft Set or an Ipset; crban never creates it.
+The operator-owned collection of banned IPv4 addresses that CrustyBan mutates for an Instance. Realized as either an Nft Set or an Ipset; CrustyBan never creates it.
 _Avoid_: deny list (as a config field name), jail set
 
 **Nft Set**:
@@ -57,7 +65,7 @@ One successful regexp match on a journal MESSAGE that yields a valid IPv4 Addres
 _Avoid_: hit, match count (when meaning the per-address window counter)
 
 **Ban Ledger**:
-The SQLite store for an Instance: per–IPv4 Address rows of `violations_count` and Ban Clock. crban creates the database file, table (named after the Instance), and indexes if missing.
+The SQLite store for an Instance: per–IPv4 Address rows of `violations_count` and Ban Clock. CrustyBan creates the database file, table (named after the Instance), and indexes if missing.
 _Avoid_: database (as the domain name), jail database
 
 **Violation**:
