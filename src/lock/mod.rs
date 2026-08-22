@@ -34,7 +34,6 @@ pub fn lock_path(sqlite_path: &Path, instance_name: &str) -> PathBuf {
 /// Held exclusive non-blocking flock; unlocks on drop.
 #[derive(Debug)]
 pub struct InstanceLock {
-    path: PathBuf,
     _guard: Flock<File>,
 }
 
@@ -56,18 +55,10 @@ impl InstanceLock {
             })?;
 
         match Flock::lock(file, FlockArg::LockExclusiveNonblock) {
-            Ok(guard) => Ok(Self {
-                path,
-                _guard: guard,
-            }),
+            Ok(guard) => Ok(Self { _guard: guard }),
             Err((_file, Errno::EWOULDBLOCK)) => Err(LockError::Held { path }),
             Err((_file, errno)) => Err(LockError::Flock { path, errno }),
         }
-    }
-
-    /// Path of the lock file.
-    pub fn path(&self) -> &Path {
-        &self.path
     }
 }
 
