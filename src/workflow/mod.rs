@@ -108,14 +108,14 @@ pub enum WorkflowError {
 }
 
 /// Summary counters for one `exec` workflow run.
-#[derive(Clone, Debug, Default, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct WorkflowStats {
     pub unbanned: u64,
     pub banned: u64,
 }
 
 /// Summary counters for one Sync run (ADR-0008).
-#[derive(Clone, Debug, Default, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct SyncStats {
     pub unbanned: u64,
     /// Currently banned rows for which `add_element` was attempted (incl. already present).
