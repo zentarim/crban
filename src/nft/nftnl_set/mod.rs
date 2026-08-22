@@ -7,13 +7,13 @@ use crate::nft::ffi;
 use crate::workflow::BanSetError;
 
 /// Owned `nftnl_set`; freed on drop.
-pub(crate) struct NftnlSet(*mut ffi::nftnl_set);
+pub(super) struct NftnlSet(*mut ffi::nftnl_set);
 
 /// Owned `nftnl_set_elem`; freed on drop unless consumed by [`NftnlSet::add_elem`].
-pub(crate) struct NftnlSetElem(*mut ffi::nftnl_set_elem);
+pub(super) struct NftnlSetElem(*mut ffi::nftnl_set_elem);
 
 impl NftnlSet {
-    pub fn alloc() -> Result<Self, BanSetError> {
+    pub(super) fn alloc() -> Result<Self, BanSetError> {
         // SAFETY: nftnl_set_alloc returns null on OOM.
         unsafe {
             let s = ffi::nftnl_set_alloc();
@@ -24,14 +24,14 @@ impl NftnlSet {
         }
     }
 
-    pub fn set_u32(&mut self, attr: u16, val: u32) {
+    pub(super) fn set_u32(&mut self, attr: u16, val: u32) {
         // SAFETY: `self.0` is a live set object.
         unsafe {
             ffi::nftnl_set_set_u32(self.0, attr, val);
         }
     }
 
-    pub fn set_str(&mut self, attr: u16, val: &CStr) -> Result<(), BanSetError> {
+    pub(super) fn set_str(&mut self, attr: u16, val: &CStr) -> Result<(), BanSetError> {
         // SAFETY: `val` outlives this call; `self.0` is a live set object.
         unsafe {
             if ffi::nftnl_set_set_str(self.0, attr, val.as_ptr()) < 0 {
@@ -41,26 +41,26 @@ impl NftnlSet {
         Ok(())
     }
 
-    pub fn parse_elems(&mut self, nlh: *const ffi::nlmsghdr) -> i32 {
+    pub(super) fn parse_elems(&mut self, nlh: *const ffi::nlmsghdr) -> i32 {
         // SAFETY: caller guarantees `nlh` is valid for the duration of this call.
         unsafe { ffi::nftnl_set_elems_nlmsg_parse(nlh, self.0) }
     }
 
-    pub fn write_into(&mut self, nlh: *mut ffi::nlmsghdr) {
+    pub(super) fn write_into(&mut self, nlh: *mut ffi::nlmsghdr) {
         // SAFETY: caller guarantees `nlh` points at a writable message buffer.
         unsafe {
             ffi::nftnl_set_nlmsg_build_payload(nlh, self.0);
         }
     }
 
-    pub fn write_elements(&mut self, nlh: *mut ffi::nlmsghdr) {
+    pub(super) fn write_elements(&mut self, nlh: *mut ffi::nlmsghdr) {
         // SAFETY: caller guarantees `nlh` points at a writable message buffer.
         unsafe {
             ffi::nftnl_set_elems_nlmsg_build_payload(nlh, self.0);
         }
     }
 
-    pub fn foreach(
+    pub(super) fn foreach(
         &mut self,
         cb: Option<unsafe extern "C" fn(e: *mut ffi::nftnl_set_elem, data: *mut c_void) -> c_int>,
         data: *mut c_void,
@@ -69,7 +69,7 @@ impl NftnlSet {
         unsafe { ffi::nftnl_set_elem_foreach(self.0, cb, data) }
     }
 
-    pub fn add_elem(&mut self, elem: NftnlSetElem) {
+    pub(super) fn add_elem(&mut self, elem: NftnlSetElem) {
         // SAFETY: set takes ownership of the element pointer from `into_raw`.
         unsafe {
             ffi::nftnl_set_elem_add(self.0, elem.into_raw());
@@ -94,7 +94,7 @@ impl Drop for NftnlSet {
 }
 
 impl NftnlSetElem {
-    pub fn alloc() -> Result<Self, BanSetError> {
+    pub(super) fn alloc() -> Result<Self, BanSetError> {
         // SAFETY: nftnl_set_elem_alloc returns null on OOM.
         unsafe {
             let e = ffi::nftnl_set_elem_alloc();
@@ -105,7 +105,7 @@ impl NftnlSetElem {
         }
     }
 
-    pub fn set(&mut self, attr: u16, value: &[u8]) -> Result<(), BanSetError> {
+    pub(super) fn set(&mut self, attr: u16, value: &[u8]) -> Result<(), BanSetError> {
         // SAFETY: `value` outlives this call; `self.0` is a live element object.
         unsafe {
             if ffi::nftnl_set_elem_set(
@@ -123,7 +123,7 @@ impl NftnlSetElem {
         Ok(())
     }
 
-    pub fn into_raw(mut self) -> *mut ffi::nftnl_set_elem {
+    fn into_raw(mut self) -> *mut ffi::nftnl_set_elem {
         let ptr = self.0;
         self.0 = std::ptr::null_mut();
         ptr
@@ -156,7 +156,7 @@ impl Drop for NftnlSetElem {
 /// # Safety
 ///
 /// `e` must be a valid `nftnl_set_elem` for the duration of this call.
-pub(crate) unsafe fn elem_key_ipv4(e: *mut ffi::nftnl_set_elem) -> Option<u32> {
+pub(super) unsafe fn elem_key_ipv4(e: *mut ffi::nftnl_set_elem) -> Option<u32> {
     // SAFETY: caller guarantees `e` is a live element.
     unsafe {
         let mut len = 0u32;
