@@ -91,11 +91,6 @@ impl BanLedger {
         &self.instance_name
     }
 
-    /// Path to the SQLite database file.
-    pub fn sqlite_path(&self) -> &Path {
-        &self.sqlite_path
-    }
-
     fn bootstrap(&self) -> Result<(), LedgerError> {
         let table = self.quoted_table();
         let idx = format!("idx_{}_ban_clock", self.instance_name);

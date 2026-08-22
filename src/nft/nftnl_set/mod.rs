@@ -76,13 +76,8 @@ impl NftnlSet {
         }
     }
 
-    #[allow(dead_code)] // thin FFI accessors; used in unit tests and future call sites
+    #[allow(dead_code)] // thin FFI accessor; used in unit tests
     pub fn as_ptr(&self) -> *const ffi::nftnl_set {
-        self.0
-    }
-
-    #[allow(dead_code)]
-    pub fn as_mut_ptr(&mut self) -> *mut ffi::nftnl_set {
         self.0
     }
 }
