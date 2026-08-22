@@ -42,6 +42,7 @@ pub enum ValidatedConfig {
     Ledger(LedgerInstance),
 }
 
+#[cfg(test)]
 impl From<&Config> for LedgerInstance {
     fn from(cfg: &Config) -> Self {
         Self {
@@ -51,6 +52,7 @@ impl From<&Config> for LedgerInstance {
     }
 }
 
+#[cfg(test)]
 impl From<&Config> for BanSetInstance {
     fn from(cfg: &Config) -> Self {
         Self {
