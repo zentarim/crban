@@ -10,7 +10,7 @@ journal_unit = "ssh.service"
 journal_window_secs = 600
 max_occurrence_count = 5
 ban_time_secs = 3600
-ban_time_factor = 2.0
+ban_time_factor = 2.5
 ban_time_max_secs = 86400
 regexp = 'authentication failure; .* rhost=(?<ipv4>\d+\.\d+\.\d+\.\d+)'
 sqlite_path = "/var/lib/crban/ssh.db"
@@ -27,7 +27,7 @@ journal_unit = "ssh.service"
 journal_window_secs = 600
 max_occurrence_count = 5
 ban_time_secs = 3600
-ban_time_factor = 2.0
+ban_time_factor = 2.5
 ban_time_max_secs = 86400
 regexp = 'authentication failure; .* rhost=(?<ipv4>\d+\.\d+\.\d+\.\d+)'
 sqlite_path = "/var/lib/crban/ssh.db"
@@ -51,7 +51,7 @@ fn parse_valid_nft_example() {
     assert_eq!(cfg.journal_window_secs, 600);
     assert_eq!(cfg.max_occurrence_count, 5);
     assert_eq!(cfg.ban_time_secs, 3600);
-    assert!((cfg.ban_time_factor - 2.0).abs() < f64::EPSILON);
+    assert!((cfg.ban_time_factor - 2.5).abs() < f64::EPSILON);
     assert_eq!(cfg.ban_time_max_secs, Some(86400));
     assert_eq!(cfg.sqlite_path, PathBuf::from("/var/lib/crban/ssh.db"));
     assert!(has_named_group(&cfg.regexp, "ipv4"));
@@ -76,8 +76,11 @@ fn shipped_ssh_examples_parse_and_match_failed_password() {
     let ipset = include_str!("../../examples/ssh-ipset.toml");
     let half_day = include_str!("../../examples/ssh-ipset-half-day.toml");
     let cfg = Config::parse(nft).expect("ssh-nft.toml");
-    Config::parse(ipset).expect("ssh-ipset.toml");
-    Config::parse(half_day).expect("ssh-ipset-half-day.toml");
+    let ipset_cfg = Config::parse(ipset).expect("ssh-ipset.toml");
+    let half_day_cfg = Config::parse(half_day).expect("ssh-ipset-half-day.toml");
+    assert!((cfg.ban_time_factor - 2.5).abs() < f64::EPSILON);
+    assert!((ipset_cfg.ban_time_factor - 2.5).abs() < f64::EPSILON);
+    assert!((half_day_cfg.ban_time_factor - 2.5).abs() < f64::EPSILON);
     let line = "Failed password for root from 176.53.159.197 port 1758 ssh2";
     let caps = cfg.regexp.captures(line).expect("Failed password line");
     assert_eq!(&caps["ipv4"], "176.53.159.197");
@@ -360,7 +363,7 @@ journal_unit = "ssh.service"
 journal_window_secs = 600
 max_occurrence_count = 5
 ban_time_secs = 3600
-ban_time_factor = 2.0
+ban_time_factor = 2.5
 regexp = 'from (?<ipv4>\d+\.\d+\.\d+\.\d+)'
 sqlite_path = "/var/lib/crban/ssh.db"
 "#;

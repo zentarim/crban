@@ -10,7 +10,7 @@ journal_unit = "ssh.service"
 journal_window_secs = 600
 max_occurrence_count = 5
 ban_time_secs = 3600
-ban_time_factor = 2.0
+ban_time_factor = 2.5
 regexp = 'authentication failure; .* rhost=(?<ipv4>\d+\.\d+\.\d+\.\d+)'
 sqlite_path = "/var/lib/crban/ssh.db"
 "#
