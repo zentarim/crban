@@ -454,7 +454,7 @@ fn fixture_sqlite_path_is_under_temp() {
 #[test]
 fn sync_unbans_expired_then_ensures_currently_banned() {
     let dir = tempfile::tempdir().unwrap();
-    let (cfg, ledger) = fixture(&dir, 2);
+    let (_, ledger) = fixture(&dir, 2);
     let expired = ip("198.51.100.1");
     let still = ip("203.0.113.1");
     let orphan = ip("192.0.2.99");
@@ -464,7 +464,7 @@ fn sync_unbans_expired_then_ensures_currently_banned() {
     ban_set.elements.insert(expired);
     ban_set.elements.insert(orphan); // Ban-Set-only; Sync must leave alone
 
-    let stats = run_sync_passes(&ban_inst(&cfg), &ledger, &mut ban_set, 100).unwrap();
+    let stats = run_sync_passes(&ledger, &mut ban_set, 100).unwrap();
     assert_eq!(stats.unbanned, 1);
     assert_eq!(stats.ensured, 1);
     assert_eq!(ledger.get_row(expired).unwrap().unwrap().ban_clock, -100);
@@ -482,13 +482,13 @@ fn sync_unbans_expired_then_ensures_currently_banned() {
 #[test]
 fn sync_ensure_counts_already_present_elements() {
     let dir = tempfile::tempdir().unwrap();
-    let (cfg, ledger) = fixture(&dir, 2);
+    let (_, ledger) = fixture(&dir, 2);
     let still = ip("203.0.113.2");
     ledger.upsert_ban(still, 1, 200).unwrap();
     let mut ban_set = MockBanSet::new();
     ban_set.elements.insert(still);
 
-    let stats = run_sync_passes(&ban_inst(&cfg), &ledger, &mut ban_set, 100).unwrap();
+    let stats = run_sync_passes(&ledger, &mut ban_set, 100).unwrap();
     assert_eq!(stats.unbanned, 0);
     assert_eq!(stats.ensured, 1);
     assert_eq!(ban_set.ops, vec![BanSetOp::Resolve, BanSetOp::Add(still)]);
@@ -498,7 +498,7 @@ fn sync_ensure_counts_already_present_elements() {
 #[test]
 fn sync_ensure_ban_set_failure_is_fail_fast() {
     let dir = tempfile::tempdir().unwrap();
-    let (cfg, ledger) = fixture(&dir, 2);
+    let (_, ledger) = fixture(&dir, 2);
     let a = ip("192.0.2.1");
     let b = ip("192.0.2.2");
     ledger.upsert_ban(a, 1, 200).unwrap();
@@ -506,7 +506,7 @@ fn sync_ensure_ban_set_failure_is_fail_fast() {
     let mut ban_set = MockBanSet::new();
     ban_set.fail_add = Some(a);
 
-    let err = run_sync_passes(&ban_inst(&cfg), &ledger, &mut ban_set, 100).unwrap_err();
+    let err = run_sync_passes(&ledger, &mut ban_set, 100).unwrap_err();
     assert!(matches!(err, WorkflowError::BanSet(_)));
     assert!(!ban_set.elements.contains(&a));
     assert!(!ban_set.elements.contains(&b));
@@ -516,13 +516,13 @@ fn sync_ensure_ban_set_failure_is_fail_fast() {
 #[test]
 fn sync_missing_set_fails_before_unban_or_ensure() {
     let dir = tempfile::tempdir().unwrap();
-    let (cfg, ledger) = fixture(&dir, 2);
+    let (_, ledger) = fixture(&dir, 2);
     let still = ip("192.0.2.1");
     ledger.upsert_ban(still, 1, 50).unwrap();
     let mut ban_set = MockBanSet::new();
     ban_set.resolve_ok = false;
 
-    let err = run_sync_passes(&ban_inst(&cfg), &ledger, &mut ban_set, 100).unwrap_err();
+    let err = run_sync_passes(&ledger, &mut ban_set, 100).unwrap_err();
     assert!(matches!(err, WorkflowError::BanSet(_)));
     assert_eq!(ban_set.ops, vec![BanSetOp::Resolve]);
     assert_eq!(ledger.get_row(still).unwrap().unwrap().ban_clock, 50);

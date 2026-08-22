@@ -219,7 +219,7 @@ pub fn run_sync(cfg: &BanSetInstance) -> Result<SyncStats, RunError> {
     let _lock = InstanceLock::acquire(&cfg.sqlite_path, &cfg.instance_name)?;
     let ledger = BanLedger::open(&cfg.sqlite_path, &cfg.instance_name)?;
     let mut ban_set = open_ban_set(&cfg.ban_set)?;
-    let stats = run_sync_passes(cfg, &ledger, &mut ban_set, now)?;
+    let stats = run_sync_passes(&ledger, &mut ban_set, now)?;
     info!(
         "instance={} unbanned={} ensured={}",
         cfg.instance_name, stats.unbanned, stats.ensured

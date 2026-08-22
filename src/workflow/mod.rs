@@ -177,7 +177,6 @@ pub fn run_manual_unban(
 /// Callers must already hold the Instance lock and have opened the Ban Ledger.
 /// Does not read the journal or mutate Ban Clock / `violations_count` on the ensure pass.
 pub fn run_sync_passes(
-    _cfg: &BanSetInstance,
     ledger: &BanLedger,
     ban_set: &mut impl BanSetBackend,
     now: u64,
