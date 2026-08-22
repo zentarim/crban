@@ -76,8 +76,8 @@ impl NftnlSet {
         }
     }
 
-    #[allow(dead_code)] // thin FFI accessor; used in unit tests
-    pub fn as_ptr(&self) -> *const ffi::nftnl_set {
+    #[cfg(test)]
+    fn as_ptr(&self) -> *const ffi::nftnl_set {
         self.0
     }
 }
@@ -129,13 +129,13 @@ impl NftnlSetElem {
         ptr
     }
 
-    #[allow(dead_code)]
-    pub fn as_ptr(&self) -> *const ffi::nftnl_set_elem {
+    #[cfg(test)]
+    fn as_ptr(&self) -> *const ffi::nftnl_set_elem {
         self.0
     }
 
-    #[allow(dead_code)]
-    pub fn as_mut_ptr(&mut self) -> *mut ffi::nftnl_set_elem {
+    #[cfg(test)]
+    fn as_mut_ptr(&mut self) -> *mut ffi::nftnl_set_elem {
         self.0
     }
 }
