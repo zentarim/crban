@@ -316,7 +316,6 @@ mod tests;
 #[cfg(all(test, feature = "integration"))]
 mod integration {
     use std::env;
-    use std::fs;
 
     use super::BanSetBackend;
     use crate::config::{BanSetInstance, Config};
@@ -335,7 +334,7 @@ mod integration {
 
     struct Fixture {
         _dir: tempfile::TempDir,
-        config_path: std::path::PathBuf,
+        cfg: Config,
         sqlite_path: std::path::PathBuf,
         instance: &'static str,
         expired_ip: u32,
@@ -349,7 +348,6 @@ mod integration {
         fn create(table: String, set: String) -> Self {
             let dir = tempfile::tempdir().unwrap();
             let sqlite_path = dir.path().join("crban.db");
-            let config_path = dir.path().join("instance.toml");
             let instance = "crban_sync_it";
 
             let toml = format!(
@@ -371,7 +369,7 @@ sqlite_path = "{sqlite}"
                 set = set,
                 sqlite = sqlite_path.display()
             );
-            fs::write(&config_path, toml).unwrap();
+            let cfg = Config::parse(&toml).unwrap();
 
             // TEST-NET-1 addresses reserved for documentation / tests.
             let expired_ip = 0xc000_021f; // 192.0.2.31
@@ -380,7 +378,7 @@ sqlite_path = "{sqlite}"
 
             Self {
                 _dir: dir,
-                config_path,
+                cfg,
                 sqlite_path,
                 instance,
                 expired_ip,
@@ -427,8 +425,7 @@ sqlite_path = "{sqlite}"
         // currently banned Element deliberately absent (drift / flushed set).
         drop(nft);
 
-        let cfg = Config::load(&fx.config_path).unwrap();
-        let ban_cfg = BanSetInstance::from(&cfg);
+        let ban_cfg = BanSetInstance::from(&fx.cfg);
         let stats = run_sync(&ban_cfg).expect("sync");
         assert_eq!(stats.unbanned, 1, "{stats:?}");
         assert_eq!(stats.ensured, 1, "{stats:?}");
@@ -463,8 +460,7 @@ sqlite_path = "{sqlite}"
         );
 
         // Idempotent second Sync: no further Unbans; ensure still attempted once.
-        let cfg = Config::load(&fx.config_path).unwrap();
-        let ban_cfg = BanSetInstance::from(&cfg);
+        let ban_cfg = BanSetInstance::from(&fx.cfg);
         let stats2 = run_sync(&ban_cfg).expect("sync again");
         assert_eq!(stats2.unbanned, 0, "{stats2:?}");
         assert_eq!(stats2.ensured, 1, "{stats2:?}");
@@ -476,7 +472,6 @@ sqlite_path = "{sqlite}"
     fn sync_fails_when_set_missing() {
         let dir = tempfile::tempdir().unwrap();
         let sqlite_path = dir.path().join("crban.db");
-        let config_path = dir.path().join("instance.toml");
         let instance = "crban_sync_missing_set";
 
         let ledger = BanLedger::open(&sqlite_path, instance).unwrap();
@@ -500,9 +495,7 @@ sqlite_path = "{sqlite}"
             instance = instance,
             sqlite = sqlite_path.display()
         );
-        fs::write(&config_path, toml).unwrap();
-
-        let cfg = Config::load(&config_path).unwrap();
+        let cfg = Config::parse(&toml).unwrap();
         let ban_cfg = BanSetInstance::from(&cfg);
         let err = run_sync(&ban_cfg).unwrap_err();
         assert!(matches!(err, RunError::Workflow(_)), "{err}");
@@ -511,7 +504,7 @@ sqlite_path = "{sqlite}"
     /// Fixture for `--command unban` integration (distinct TEST-NET-1 hosts).
     struct UnbanFixture {
         _dir: tempfile::TempDir,
-        config_path: std::path::PathBuf,
+        cfg: Config,
         sqlite_path: std::path::PathBuf,
         instance: &'static str,
         /// 192.0.2.41 — used for Active Ban Unban.
@@ -526,7 +519,6 @@ sqlite_path = "{sqlite}"
         fn create(table: String, set: String) -> Self {
             let dir = tempfile::tempdir().unwrap();
             let sqlite_path = dir.path().join("crban.db");
-            let config_path = dir.path().join("instance.toml");
             let instance = "crban_unban_it";
 
             let toml = format!(
@@ -548,11 +540,11 @@ sqlite_path = "{sqlite}"
                 set = set,
                 sqlite = sqlite_path.display()
             );
-            fs::write(&config_path, toml).unwrap();
+            let cfg = Config::parse(&toml).unwrap();
 
             Self {
                 _dir: dir,
-                config_path,
+                cfg,
                 sqlite_path,
                 instance,
                 active_ip: 0xc000_0229, // 192.0.2.41
@@ -593,8 +585,7 @@ sqlite_path = "{sqlite}"
             .expect("seed Active Ban Element");
         drop(nft);
 
-        let cfg = Config::load(&fx.config_path).unwrap();
-        let ban_cfg = BanSetInstance::from(&cfg);
+        let ban_cfg = BanSetInstance::from(&fx.cfg);
         run_unban(&ban_cfg, fx.active_ip).expect("unban existing");
 
         let ledger = BanLedger::open(&fx.sqlite_path, fx.instance).unwrap();
@@ -634,8 +625,7 @@ sqlite_path = "{sqlite}"
         assert!(ledger.get_row(fx.idle_ip).unwrap().is_none());
         drop(ledger);
 
-        let cfg = Config::load(&fx.config_path).unwrap();
-        let ban_cfg = BanSetInstance::from(&cfg);
+        let ban_cfg = BanSetInstance::from(&fx.cfg);
         run_unban(&ban_cfg, fx.idle_ip).expect("unban not banned");
 
         let ledger = BanLedger::open(&fx.sqlite_path, fx.instance).unwrap();
