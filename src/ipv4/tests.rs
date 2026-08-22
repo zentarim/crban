@@ -28,13 +28,6 @@ fn format_round_trips() {
 }
 
 #[test]
-fn ipv4_newtype_display() {
-    let ip = Ipv4::parse("203.0.113.9").unwrap();
-    assert_eq!(ip.as_u32(), 0xcb00_7109);
-    assert_eq!(ip.to_string(), "203.0.113.9");
-}
-
-#[test]
 fn cidr_parse_valid() {
     let cidr = Ipv4Cidr::parse("0.0.0.0/0").unwrap();
     assert_eq!(cidr.network, 0);

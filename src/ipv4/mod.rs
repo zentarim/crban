@@ -1,6 +1,5 @@
 //! IPv4 Address as a host-order `u32`.
 
-use std::fmt;
 use std::net::Ipv4Addr;
 use std::str::FromStr;
 
@@ -21,40 +20,6 @@ pub fn parse_ipv4(s: &str) -> Result<u32, ParseIpv4Error> {
 /// Format a host-order `u32` as a dotted-quad string.
 pub fn format_ipv4(addr: u32) -> String {
     Ipv4Addr::from(addr).to_string()
-}
-
-/// Newtype wrapper used when a typed IPv4 is clearer than a bare `u32`.
-#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
-pub struct Ipv4(pub u32);
-
-impl Ipv4 {
-    /// Parse from a dotted-quad string.
-    pub fn parse(s: &str) -> Result<Self, ParseIpv4Error> {
-        parse_ipv4(s).map(Self)
-    }
-
-    /// Host-order integer identity.
-    pub fn as_u32(self) -> u32 {
-        self.0
-    }
-}
-
-impl fmt::Display for Ipv4 {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}", format_ipv4(self.0))
-    }
-}
-
-impl From<Ipv4Addr> for Ipv4 {
-    fn from(addr: Ipv4Addr) -> Self {
-        Self(u32::from(addr))
-    }
-}
-
-impl From<Ipv4> for Ipv4Addr {
-    fn from(addr: Ipv4) -> Self {
-        Ipv4Addr::from(addr.0)
-    }
 }
 
 /// Parse failure for an IPv4 CIDR string (`a.b.c.d/n`).
