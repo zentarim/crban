@@ -10,7 +10,7 @@ use crate::Command;
 use crate::ipv4::{Ipv4Cidr, ParseIpv4CidrError};
 
 /// Maximum length of `instance_name` (SPEC §4).
-pub const INSTANCE_NAME_MAX_LEN: usize = 64;
+const INSTANCE_NAME_MAX_LEN: usize = 64;
 
 /// Validated Ban Set identity from config (ADR-0010).
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -121,7 +121,7 @@ pub struct OptionBag {
 
 impl OptionBag {
     /// Parse TOML text and merge only keys present in the document.
-    pub fn apply_toml_text(&mut self, text: &str) -> Result<(), ConfigError> {
+    pub(crate) fn apply_toml_text(&mut self, text: &str) -> Result<(), ConfigError> {
         let trimmed = text.trim();
         if trimmed.is_empty() || trimmed == "{}" {
             return Ok(());
@@ -178,60 +178,60 @@ impl OptionBag {
         }
     }
 
-    pub fn set_instance_name(&mut self, v: String) {
+    pub(crate) fn set_instance_name(&mut self, v: String) {
         self.instance_name = Some(v);
     }
 
-    pub fn set_firewall(&mut self, v: String) {
+    pub(crate) fn set_firewall(&mut self, v: String) {
         self.firewall = Some(v);
     }
 
-    pub fn set_nft_table(&mut self, v: String) {
+    pub(crate) fn set_nft_table(&mut self, v: String) {
         self.nft_table = Some(v);
     }
 
-    pub fn set_nft_set(&mut self, v: String) {
+    pub(crate) fn set_nft_set(&mut self, v: String) {
         self.nft_set = Some(v);
     }
 
-    pub fn set_ipset(&mut self, v: String) {
+    pub(crate) fn set_ipset(&mut self, v: String) {
         self.ipset = Some(v);
     }
 
-    pub fn set_journal_unit(&mut self, v: String) {
+    pub(crate) fn set_journal_unit(&mut self, v: String) {
         self.journal_unit = Some(v);
     }
 
-    pub fn set_journal_window_secs(&mut self, v: u64) {
+    pub(crate) fn set_journal_window_secs(&mut self, v: u64) {
         self.journal_window_secs = Some(v);
     }
 
-    pub fn set_max_occurrence_count(&mut self, v: u64) {
+    pub(crate) fn set_max_occurrence_count(&mut self, v: u64) {
         self.max_occurrence_count = Some(v);
     }
 
-    pub fn set_ban_time_secs(&mut self, v: u64) {
+    pub(crate) fn set_ban_time_secs(&mut self, v: u64) {
         self.ban_time_secs = Some(v);
     }
 
-    pub fn set_ban_time_factor(&mut self, v: f64) {
+    pub(crate) fn set_ban_time_factor(&mut self, v: f64) {
         self.ban_time_factor = Some(v);
     }
 
-    pub fn set_ban_time_max_secs(&mut self, v: u64) {
+    pub(crate) fn set_ban_time_max_secs(&mut self, v: u64) {
         self.ban_time_max_secs = Some(v);
     }
 
-    pub fn set_regexp(&mut self, v: String) {
+    pub(crate) fn set_regexp(&mut self, v: String) {
         self.regexp = Some(v);
     }
 
-    pub fn set_sqlite_path(&mut self, v: String) {
+    pub(crate) fn set_sqlite_path(&mut self, v: String) {
         self.sqlite_path = Some(v);
     }
 
     /// Append a CIDR; after TOML assigned `exclude_networks`, the first push replaces the list.
-    pub fn push_exclude_network(&mut self, cidr: String) {
+    pub(crate) fn push_exclude_network(&mut self, cidr: String) {
         if self.exclude_networks_cli_replace_next {
             self.exclude_networks = Some(vec![cidr]);
             self.exclude_networks_cli_replace_next = false;
@@ -350,7 +350,7 @@ impl Config {
     }
 
     /// Build a full Instance config from a merged [`OptionBag`] (all exec fields required).
-    pub fn from_option_bag(bag: &OptionBag) -> Result<Self, ConfigError> {
+    fn from_option_bag(bag: &OptionBag) -> Result<Self, ConfigError> {
         let raw = RawConfig {
             instance_name: bag.instance_name.clone(),
             firewall: bag.firewall.clone(),

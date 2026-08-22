@@ -66,7 +66,7 @@ where
 }
 
 /// Like [`parse_args`], but reads `--config -` from `stdin` instead of process stdin.
-pub fn parse_args_with_stdin<I, R>(args: I, mut stdin: R) -> Result<ParseOutcome, ArgvError>
+fn parse_args_with_stdin<I, R>(args: I, mut stdin: R) -> Result<ParseOutcome, ArgvError>
 where
     I: IntoIterator<Item = OsString>,
     R: Read,

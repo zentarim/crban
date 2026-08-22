@@ -6,13 +6,13 @@ use std::mem::MaybeUninit;
 use thiserror::Error;
 
 /// Environment variable name for optional `strftime` patterns (host local).
-pub const DATE_FORMAT_ENV: &str = "DATE_FORMAT";
+const DATE_FORMAT_ENV: &str = "DATE_FORMAT";
 
 /// Default `strftime` pattern when `DATE_FORMAT` is unset (local wall clock).
-pub const DEFAULT_DATE_FORMAT: &str = "%Y-%m-%dT%H:%M:%S";
+const DEFAULT_DATE_FORMAT: &str = "%Y-%m-%dT%H:%M:%S";
 
 /// Escape hatch: raw Unix seconds (zone-independent), not via libc `strftime`.
-pub const UNIX_SECONDS_FORMAT: &str = "%s";
+const UNIX_SECONDS_FORMAT: &str = "%s";
 
 /// Invalid or unusable `DATE_FORMAT` value.
 #[derive(Clone, Debug, Error, Eq, PartialEq)]
@@ -22,7 +22,7 @@ pub struct TimeFormatError(pub String);
 /// Read `DATE_FORMAT` from the environment.
 ///
 /// Missing → default local wall-clock pattern. Empty / non-UTF-8 → error.
-pub fn date_format_from_env() -> Result<String, TimeFormatError> {
+pub(crate) fn date_format_from_env() -> Result<String, TimeFormatError> {
     match std::env::var(DATE_FORMAT_ENV) {
         Ok(s) if s.is_empty() => Err(TimeFormatError("empty string".into())),
         Ok(s) => Ok(s),
@@ -35,7 +35,7 @@ pub fn date_format_from_env() -> Result<String, TimeFormatError> {
 ///
 /// The pattern `%s` is handled as decimal Unix seconds (not via libc): portable
 /// and zone-independent for scripts/parsers (ADR-0015).
-pub fn format_time(unix_secs: i64, date_format: &str) -> Result<String, TimeFormatError> {
+pub(crate) fn format_time(unix_secs: i64, date_format: &str) -> Result<String, TimeFormatError> {
     if date_format == UNIX_SECONDS_FORMAT {
         Ok(unix_secs.to_string())
     } else {

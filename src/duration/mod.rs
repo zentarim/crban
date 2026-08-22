@@ -11,7 +11,7 @@
 /// First Ban (no prior Violations) passes `0` → `factor^0` → duration equals
 /// `ban_time_secs`. The exponent is cast to `f64` (not `i32`) so large counts
 /// do not truncate.
-pub fn ban_duration_secs(
+pub(crate) fn ban_duration_secs(
     ban_time_secs: u64,
     ban_time_factor: f64,
     violations_count: u64,

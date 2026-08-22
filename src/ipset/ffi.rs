@@ -10,6 +10,7 @@
     non_upper_case_globals,
     unnecessary_transmutes,
     unsafe_op_in_unsafe_fn,
+    unreachable_pub,
     clippy::all
 )]
 

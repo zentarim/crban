@@ -24,7 +24,7 @@ const MNL_CB_OK: i32 = 1;
 
 /// Live nftables Nft Set backend: identity in constructor; `resolve` checks existence.
 #[derive(Debug)]
-pub struct NftTables {
+pub(crate) struct NftTables {
     table: CString,
     set: CString,
     resolved: bool,
@@ -32,7 +32,7 @@ pub struct NftTables {
 
 impl NftTables {
     /// Build a backend for `table` / `set`. Call [`BanSetBackend::resolve`] before Element ops.
-    pub fn new(table: &str, set: &str) -> Result<Self, BanSetError> {
+    pub(crate) fn new(table: &str, set: &str) -> Result<Self, BanSetError> {
         let table =
             CString::new(table).map_err(|_| BanSetError("nft_table contains NUL".into()))?;
         let set = CString::new(set).map_err(|_| BanSetError("nft_set contains NUL".into()))?;
@@ -127,7 +127,7 @@ impl BanSetBackend for NftTables {
 ///
 /// libmnl returns `MNL_CB_ERROR` (-1) on `NLMSG_ERROR` and stores the real code in
 /// `errno` (passed here as `os_errno`). Capture it immediately after `mnl_cb_run`.
-pub fn map_mnl_status(
+fn map_mnl_status(
     op: &str,
     status: i32,
     os_errno: i32,

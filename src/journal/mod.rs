@@ -14,11 +14,11 @@ const MESSAGE_FIELD_NAME: &CStr = c"MESSAGE";
 
 /// Live journal backend over libsystemd.
 #[derive(Clone, Copy, Debug, Default)]
-pub struct SystemJournal;
+pub(crate) struct SystemJournal;
 
 impl SystemJournal {
     /// Create a journal reader (opens the journal on each scan).
-    pub fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self
     }
 }
@@ -51,7 +51,7 @@ impl JournalBackend for SystemJournal {
 struct Journal(*mut ffi::sd_journal);
 
 impl Journal {
-    pub fn add_match(&self, match_field: &str, start_usec: u64) -> Result<(), JournalError> {
+    fn add_match(&self, match_field: &str, start_usec: u64) -> Result<(), JournalError> {
         let field_ptr = match_field.as_ptr().cast::<c_void>();
         let rc = unsafe { ffi::sd_journal_add_match(self.0, field_ptr, 0) };
         if rc < 0 {
@@ -82,7 +82,7 @@ impl Journal {
             Ok(usec)
         }
     }
-    pub fn get_data(&self) -> Result<String, MessageReadFailure> {
+    fn get_data(&self) -> Result<String, MessageReadFailure> {
         let mut data: *const c_void = ptr::null();
         let mut len: usize = 0;
         let rc = unsafe {
@@ -140,7 +140,7 @@ impl Drop for Journal {
 }
 
 /// Journal Window as realtime microseconds: `[now - window, now]`.
-pub fn window_usec_bounds(now_secs: u64, window_secs: u64) -> (u64, u64) {
+fn window_usec_bounds(now_secs: u64, window_secs: u64) -> (u64, u64) {
     let end_usec = now_secs.saturating_mul(1_000_000);
     let start_usec = now_secs
         .saturating_sub(window_secs)
@@ -149,7 +149,7 @@ pub fn window_usec_bounds(now_secs: u64, window_secs: u64) -> (u64, u64) {
 }
 
 /// Build the `_SYSTEMD_UNIT=<unit>` match string (NUL-terminated for size `0`).
-pub fn unit_match_cstring(unit: &str) -> Result<CString, JournalError> {
+fn unit_match_cstring(unit: &str) -> Result<CString, JournalError> {
     if unit.is_empty() {
         return Err(JournalError("journal unit must not be empty".into()));
     }
@@ -161,7 +161,7 @@ pub fn unit_match_cstring(unit: &str) -> Result<CString, JournalError> {
 }
 
 /// Strip the `MESSAGE=` prefix from `sd_journal_get_data` payload.
-pub fn message_payload(field_data: &[u8]) -> Option<&str> {
+fn message_payload(field_data: &[u8]) -> Option<&str> {
     let rest = field_data.strip_prefix(MESSAGE_PREFIX)?;
     std::str::from_utf8(rest).ok()
 }

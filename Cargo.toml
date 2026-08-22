@@ -56,6 +56,7 @@ integration = []
 
 [lints.rust]
 dead_code = "deny"
+unreachable_pub = "deny"
 
 [dependencies]
 env_logger = "0.11.11"

@@ -8,6 +8,7 @@
     non_snake_case,
     non_upper_case_globals,
     unnecessary_transmutes,
+    unreachable_pub,
     clippy::all
 )]
 
