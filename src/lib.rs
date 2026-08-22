@@ -27,8 +27,7 @@ pub use argv::{
 };
 
 pub use config::{
-    BanSetInstance, BanSetTarget, Config, ConfigError, Firewall, LedgerInstance, OptionBag,
-    ValidatedConfig,
+    BanSetInstance, BanSetTarget, Config, ConfigError, LedgerInstance, OptionBag, ValidatedConfig,
 };
 pub use duration::ban_duration_secs;
 pub use ipset::IpsetBanSet;

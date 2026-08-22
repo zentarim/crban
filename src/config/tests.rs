@@ -46,7 +46,6 @@ fn parse_valid_nft_example() {
             set: "crban_ssh".into(),
         }
     );
-    assert_eq!(cfg.ban_set.firewall(), Firewall::Nft);
     assert_eq!(cfg.journal_unit, "ssh.service");
     assert_eq!(cfg.journal_window_secs, 600);
     assert_eq!(cfg.max_occurrence_count, 5);
@@ -67,7 +66,6 @@ fn parse_ipset_firewall() {
             name: "crban_ssh".into(),
         }
     );
-    assert_eq!(cfg.ban_set.firewall(), Firewall::Ipset);
 }
 
 #[test]
