@@ -77,21 +77,6 @@ pub struct Config {
     pub exclude_networks: Vec<Ipv4Cidr>,
 }
 
-/// Required keys for a full Instance document (presence and scalar types only).
-#[derive(Deserialize)]
-#[allow(dead_code)]
-struct FullConfigPresence {
-    instance_name: String,
-    firewall: String,
-    journal_unit: String,
-    journal_window_secs: u64,
-    max_occurrence_count: u64,
-    ban_time_secs: u64,
-    ban_time_factor: f64,
-    regexp: String,
-    sqlite_path: String,
-}
-
 /// Raw TOML shape before validation (all fields optional for partial patches).
 #[derive(Debug, Default, Deserialize)]
 pub(crate) struct RawConfig {
@@ -356,8 +341,8 @@ pub enum ConfigError {
 
 impl Config {
     /// Parse and validate Instance config TOML text.
-    pub fn parse(text: &str) -> Result<Self, ConfigError> {
-        let _: FullConfigPresence = toml::from_str(text)?;
+    #[cfg(test)]
+    pub(crate) fn parse(text: &str) -> Result<Self, ConfigError> {
         let raw: RawConfig = toml::from_str(text)?;
         Self::from_raw(raw)
     }

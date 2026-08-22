@@ -245,7 +245,7 @@ fn reject_missing_firewall() {
     let text = valid_toml().replace("firewall = \"nft\"\n", "");
     assert!(matches!(
         Config::parse(&text).unwrap_err(),
-        ConfigError::Toml(_)
+        ConfigError::MissingKey("firewall")
     ));
 }
 
