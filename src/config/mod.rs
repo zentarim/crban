@@ -14,28 +14,11 @@ use crate::ipv4::{Ipv4Cidr, ParseIpv4CidrError};
 /// Maximum length of `instance_name` (SPEC §4).
 pub const INSTANCE_NAME_MAX_LEN: usize = 64;
 
-/// Which Ban Set realization an Instance uses (ADR-0010).
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Firewall {
-    Nft,
-    Ipset,
-}
-
 /// Validated Ban Set identity from config (ADR-0010).
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum BanSetTarget {
     Nft { table: String, set: String },
     Ipset { name: String },
-}
-
-impl BanSetTarget {
-    /// Firewall realization implied by this target.
-    pub fn firewall(&self) -> Firewall {
-        match self {
-            Self::Nft { .. } => Firewall::Nft,
-            Self::Ipset { .. } => Firewall::Ipset,
-        }
-    }
 }
 
 /// Ledger-only Instance identity (`history`).
