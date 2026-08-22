@@ -124,7 +124,7 @@ journal_unit = "ssh.service"
 journal_window_secs = 600
 max_occurrence_count = {max_occurrence_count}
 ban_time_secs = 3600
-ban_time_factor = 2.0
+ban_time_factor = 2.5
 ban_time_max_secs = 86400
 regexp = 'from (?<ipv4>\d+\.\d+\.\d+\.\d+)'
 sqlite_path = "{}"
@@ -326,7 +326,7 @@ fn banned_this_run_bans_at_most_once() {
     );
     let row = ledger.get_row(target).unwrap().unwrap();
     assert_eq!(row.violations_count, 1);
-    // ban_time_secs * 2^0 = 3600
+    // ban_time_secs * 2.5^0 = 3600
     assert_eq!(row.ban_clock, 1_000 + 3_600);
 }
 
