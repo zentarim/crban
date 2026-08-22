@@ -76,7 +76,7 @@ impl Ipv4Cidr {
     }
 
     #[cfg(test)]
-    pub fn prefix_len(&self) -> u8 {
+    fn prefix_len(&self) -> u8 {
         self.mask.leading_ones() as u8
     }
 

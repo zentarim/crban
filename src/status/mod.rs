@@ -7,7 +7,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use log::warn;
 use thiserror::Error;
 
-use crate::config::{BanSetInstance, ConfigError, LedgerInstance};
+use crate::config::{BanSetInstance, LedgerInstance};
 use crate::ipv4::format_ipv4;
 use crate::ledger::{BanLedger, LedgerError, LedgerRow};
 use crate::lock::{InstanceLock, LockError};
@@ -17,8 +17,6 @@ use crate::workflow::{BanSetBackend, BanSetError};
 /// Errors from status / TSV commands.
 #[derive(Debug, Error)]
 pub enum StatusError {
-    #[error(transparent)]
-    Config(#[from] ConfigError),
     #[error(transparent)]
     Lock(#[from] LockError),
     #[error(transparent)]
