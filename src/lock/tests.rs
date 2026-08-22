@@ -17,12 +17,13 @@ fn lock_path_bare_filename_uses_dot() {
 fn acquire_and_release() {
     let dir = tempfile::tempdir().unwrap();
     let sqlite = dir.path().join("crban.db");
+    let expected = lock_path(&sqlite, "sshd");
     let lock = InstanceLock::acquire(&sqlite, "sshd").unwrap();
-    assert!(lock.path().exists());
-    assert_eq!(lock.path(), dir.path().join("crban-sshd.lock"));
+    assert!(expected.exists());
+    assert_eq!(expected, dir.path().join("crban-sshd.lock"));
     drop(lock);
     // File may remain; lock is released.
-    assert!(dir.path().join("crban-sshd.lock").exists());
+    assert!(expected.exists());
 }
 
 #[test]
@@ -38,9 +39,9 @@ fn second_acquire_fails_while_held() {
 fn different_instances_do_not_conflict() {
     let dir = tempfile::tempdir().unwrap();
     let sqlite = dir.path().join("crban.db");
-    let a = InstanceLock::acquire(&sqlite, "sshd").unwrap();
-    let b = InstanceLock::acquire(&sqlite, "nginx").unwrap();
-    assert_ne!(a.path(), b.path());
+    let _a = InstanceLock::acquire(&sqlite, "sshd").unwrap();
+    let _b = InstanceLock::acquire(&sqlite, "nginx").unwrap();
+    assert_ne!(lock_path(&sqlite, "sshd"), lock_path(&sqlite, "nginx"));
 }
 
 #[test]
@@ -66,7 +67,7 @@ fn reacquire_after_drop() {
 fn lock_file_created_empty() {
     let dir = tempfile::tempdir().unwrap();
     let sqlite = dir.path().join("crban.db");
-    let lock = InstanceLock::acquire(&sqlite, "sshd").unwrap();
-    let meta = fs::metadata(lock.path()).unwrap();
+    let _lock = InstanceLock::acquire(&sqlite, "sshd").unwrap();
+    let meta = fs::metadata(lock_path(&sqlite, "sshd")).unwrap();
     assert!(meta.is_file());
 }
