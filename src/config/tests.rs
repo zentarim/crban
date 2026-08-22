@@ -101,64 +101,6 @@ fn parse_without_optional_cap() {
 }
 
 #[test]
-fn load_from_file() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("ssh.toml");
-    fs::write(&path, valid_toml()).unwrap();
-    let cfg = Config::load(&path).unwrap();
-    assert_eq!(cfg.instance_name, "ssh");
-}
-
-#[test]
-fn load_from_reader_valid_toml() {
-    use std::io::Cursor;
-
-    let cursor = Cursor::new(valid_toml());
-    let cfg = Config::load_from_reader(cursor, Path::new("-")).unwrap();
-    assert_eq!(cfg.instance_name, "ssh");
-}
-
-#[test]
-fn load_from_reader_invalid_toml() {
-    use std::io::Cursor;
-
-    let cursor = Cursor::new("not valid toml {{{");
-    let err = Config::load_from_reader(cursor, Path::new("-")).unwrap_err();
-    assert!(matches!(err, ConfigError::Toml(_)));
-}
-
-#[test]
-fn load_from_reader_io_error_uses_path() {
-    struct FailRead;
-
-    impl Read for FailRead {
-        fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
-            Err(io::Error::other("boom"))
-        }
-    }
-
-    let err = Config::load_from_reader(FailRead, Path::new("-")).unwrap_err();
-    match err {
-        ConfigError::Io { path, .. } => assert_eq!(path, Path::new("-")),
-        other => panic!("expected Io, got {other:?}"),
-    }
-}
-
-#[test]
-fn stdin_path_sentinel_exact_match() {
-    assert!(config_path_is_stdin(Path::new("-")));
-    assert!(!config_path_is_stdin(Path::new("./-")));
-    assert!(!config_path_is_stdin(Path::new("/path/to/-")));
-    assert!(!config_path_is_stdin(Path::new("--")));
-}
-
-#[test]
-fn reject_missing_file() {
-    let err = Config::load(Path::new("/no/such/crban-config.toml")).unwrap_err();
-    assert!(matches!(err, ConfigError::Io { .. }));
-}
-
-#[test]
 fn reject_bad_instance_names() {
     for name in ["", "1bad", "has-dash", "has.dot", "has space", "a/b"] {
         let text = valid_toml().replace("ssh", name);

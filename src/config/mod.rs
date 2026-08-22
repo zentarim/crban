@@ -1,8 +1,6 @@
-//! Instance TOML load and validation (SPEC §4 / §10.1).
+//! Instance TOML parse and validation (SPEC §4 / §10.1).
 
-use std::fs;
-use std::io::{self, Read};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use regex::Regex;
 use serde::Deserialize;
@@ -307,15 +305,9 @@ impl OptionBag {
     }
 }
 
-/// Configuration load / validation errors.
+/// Configuration validation errors.
 #[derive(Debug, Error)]
 pub enum ConfigError {
-    #[error("failed to read config {path}: {source}")]
-    Io {
-        path: PathBuf,
-        #[source]
-        source: std::io::Error,
-    },
     #[error("failed to parse config TOML: {0}")]
     Toml(#[from] toml::de::Error),
     #[error(
@@ -362,34 +354,7 @@ pub enum ConfigError {
     MissingKey(&'static str),
 }
 
-fn config_path_is_stdin(path: &Path) -> bool {
-    path.as_os_str() == "-"
-}
-
 impl Config {
-    /// Load and validate an Instance config from a TOML file or stdin when `path` is `-`.
-    pub fn load(path: &Path) -> Result<Self, ConfigError> {
-        if config_path_is_stdin(path) {
-            return Self::load_from_reader(io::stdin(), path);
-        }
-        let text = fs::read_to_string(path).map_err(|source| ConfigError::Io {
-            path: path.to_owned(),
-            source,
-        })?;
-        Self::parse(&text)
-    }
-
-    fn load_from_reader(mut reader: impl Read, path: &Path) -> Result<Self, ConfigError> {
-        let mut text = String::new();
-        reader
-            .read_to_string(&mut text)
-            .map_err(|source| ConfigError::Io {
-                path: path.to_owned(),
-                source,
-            })?;
-        Self::parse(&text)
-    }
-
     /// Parse and validate Instance config TOML text.
     pub fn parse(text: &str) -> Result<Self, ConfigError> {
         let _: FullConfigPresence = toml::from_str(text)?;

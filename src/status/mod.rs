@@ -140,7 +140,6 @@ mod tests;
 mod integration {
     use super::*;
     use std::env;
-    use std::fs;
 
     use crate::config::{BanSetInstance, Config, LedgerInstance};
     use crate::nft::NftTables;
@@ -157,7 +156,7 @@ mod integration {
 
     struct Fixture {
         _dir: tempfile::TempDir,
-        config_path: std::path::PathBuf,
+        cfg: Config,
         active_ip: u32,
         history_ip: u32,
         table: String,
@@ -168,7 +167,6 @@ mod integration {
         fn create(table: String, set: String) -> Self {
             let dir = tempfile::tempdir().unwrap();
             let sqlite_path = dir.path().join("crban.db");
-            let config_path = dir.path().join("instance.toml");
             let instance = "crban_status_it";
 
             let toml = format!(
@@ -190,7 +188,7 @@ sqlite_path = "{sqlite}"
                 set = set,
                 sqlite = sqlite_path.display()
             );
-            fs::write(&config_path, toml).unwrap();
+            let cfg = Config::parse(&toml).unwrap();
 
             // TEST-NET-1 addresses reserved for documentation / tests.
             let active_ip = 0xc000_0215; // 192.0.2.21
@@ -203,7 +201,7 @@ sqlite_path = "{sqlite}"
 
             Self {
                 _dir: dir,
-                config_path,
+                cfg,
                 active_ip,
                 history_ip,
                 table,
@@ -222,9 +220,8 @@ sqlite_path = "{sqlite}"
         };
 
         let fx = Fixture::create(table, set);
-        let cfg = Config::load(&fx.config_path).unwrap();
-        let ban_cfg = BanSetInstance::from(&cfg);
-        let ledger_cfg = LedgerInstance::from(&cfg);
+        let ban_cfg = BanSetInstance::from(&fx.cfg);
+        let ledger_cfg = LedgerInstance::from(&fx.cfg);
         let mut nft = NftTables::new(&fx.table, &fx.set).expect("construct");
         nft.resolve()
             .expect("resolve precreated set (need CAP_NET_ADMIN and existing set)");
@@ -292,7 +289,6 @@ sqlite_path = "{sqlite}"
     fn active_fails_when_set_missing() {
         let dir = tempfile::tempdir().unwrap();
         let sqlite_path = dir.path().join("crban.db");
-        let config_path = dir.path().join("instance.toml");
         let instance = "crban_status_missing_set";
 
         BanLedger::open(&sqlite_path, instance).unwrap();
@@ -314,9 +310,7 @@ sqlite_path = "{sqlite}"
             instance = instance,
             sqlite = sqlite_path.display()
         );
-        fs::write(&config_path, toml).unwrap();
-
-        let cfg = Config::load(&config_path).unwrap();
+        let cfg = Config::parse(&toml).unwrap();
         let ban_cfg = BanSetInstance::from(&cfg);
         let mut nft =
             NftTables::new("crban_missing_table_zzz", "crban_missing_set_zzz").expect("construct");
