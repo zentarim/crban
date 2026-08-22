@@ -23,7 +23,7 @@ pub enum LockError {
 }
 
 /// Compute the lock path: `{dir(sqlite_path)}/crban-<instance_name>.lock`.
-pub fn lock_path(sqlite_path: &Path, instance_name: &str) -> PathBuf {
+fn lock_path(sqlite_path: &Path, instance_name: &str) -> PathBuf {
     let dir = sqlite_path
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
@@ -33,7 +33,7 @@ pub fn lock_path(sqlite_path: &Path, instance_name: &str) -> PathBuf {
 
 /// Held exclusive non-blocking flock; unlocks on drop.
 #[derive(Debug)]
-pub struct InstanceLock {
+pub(crate) struct InstanceLock {
     _guard: Flock<File>,
 }
 
@@ -41,7 +41,7 @@ impl InstanceLock {
     /// Acquire an exclusive non-blocking lock for this Instance.
     ///
     /// Fails if the lock is already held or the lock file cannot be created.
-    pub fn acquire(sqlite_path: &Path, instance_name: &str) -> Result<Self, LockError> {
+    pub(crate) fn acquire(sqlite_path: &Path, instance_name: &str) -> Result<Self, LockError> {
         let path = lock_path(sqlite_path, instance_name);
         let file = OpenOptions::new()
             .create(true)

@@ -26,14 +26,14 @@ const MNL_CB_OK: i32 = 1;
 /// Live Ipset backend: identity in constructor; `resolve` checks type/family and
 /// rejects timeout/counters/skbinfo.
 #[derive(Debug)]
-pub struct IpsetBanSet {
+pub(crate) struct IpsetBanSet {
     name: CString,
     resolved: bool,
 }
 
 impl IpsetBanSet {
     /// Build a backend for the named Ipset. Call [`BanSetBackend::resolve`] before Element ops.
-    pub fn new(name: &str) -> Result<Self, BanSetError> {
+    pub(crate) fn new(name: &str) -> Result<Self, BanSetError> {
         if name.is_empty() {
             return Err(BanSetError("ipset name must not be empty".into()));
         }
@@ -91,18 +91,18 @@ impl BanSetBackend for IpsetBanSet {
 
 /// Parsed LIST header fields used by resolve constraints (ADR-0010).
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
-pub struct ListHeader {
-    pub typename: Option<String>,
-    pub family: Option<u8>,
-    pub has_timeout: bool,
-    pub cadt_flags: u32,
+struct ListHeader {
+    typename: Option<String>,
+    family: Option<u8>,
+    has_timeout: bool,
+    cadt_flags: u32,
 }
 
 /// Validate LIST create/header attrs for ADR-0010 constraints.
 ///
 /// Rejects timeout, counters, and skbinfo: those change Element semantics so
 /// Ban Clock / member parsing cannot own them.
-pub fn validate_list_header(header: &ListHeader) -> Result<(), BanSetError> {
+fn validate_list_header(header: &ListHeader) -> Result<(), BanSetError> {
     let typename = header
         .typename
         .as_deref()

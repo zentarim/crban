@@ -32,7 +32,7 @@ pub enum StatusError {
 }
 
 /// Seconds remaining until Ban Clock expiry; overdue Active Bans report `0`.
-pub fn seconds_until_unban(ban_clock: i64, now: i64) -> i64 {
+fn seconds_until_unban(ban_clock: i64, now: i64) -> i64 {
     (ban_clock - now).max(0)
 }
 
@@ -82,7 +82,7 @@ fn write_history_rows(
 }
 
 /// `--command active`: list Active Bans; warn on missing Elements (ADR-0006).
-pub fn run_active(
+pub(crate) fn run_active(
     cfg: &BanSetInstance,
     ban_set: &mut impl BanSetBackend,
     out: &mut impl Write,
@@ -101,7 +101,7 @@ pub fn run_active(
 }
 
 /// `--command history`: list Unban History (Ban Ledger only).
-pub fn run_history(cfg: &LedgerInstance, out: &mut impl Write) -> Result<(), StatusError> {
+pub(crate) fn run_history(cfg: &LedgerInstance, out: &mut impl Write) -> Result<(), StatusError> {
     let _lock = InstanceLock::acquire(&cfg.sqlite_path, &cfg.instance_name)?;
     let ledger = BanLedger::open_existing(&cfg.sqlite_path, &cfg.instance_name)?;
     let rows = ledger.list_unban_history()?;

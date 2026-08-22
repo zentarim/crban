@@ -18,7 +18,7 @@ pub fn parse_ipv4(s: &str) -> Result<u32, ParseIpv4Error> {
 }
 
 /// Format a host-order `u32` as a dotted-quad string.
-pub fn format_ipv4(addr: u32) -> String {
+pub(crate) fn format_ipv4(addr: u32) -> String {
     Ipv4Addr::from(addr).to_string()
 }
 
@@ -46,7 +46,7 @@ pub struct Ipv4Cidr {
 
 impl Ipv4Cidr {
     /// Parse `a.b.c.d/n` with `n` in `0..=32`. Bare addresses without `/` are rejected.
-    pub fn parse(s: &str) -> Result<Self, ParseIpv4CidrError> {
+    pub(crate) fn parse(s: &str) -> Result<Self, ParseIpv4CidrError> {
         let s = s.trim();
         if s.is_empty() {
             return Err(ParseIpv4CidrError::Invalid(s.to_owned()));
@@ -81,7 +81,7 @@ impl Ipv4Cidr {
     }
 
     /// Whether `addr` (host-order IPv4) lies in this network.
-    pub fn contains(&self, addr: u32) -> bool {
+    pub(crate) fn contains(&self, addr: u32) -> bool {
         addr & self.mask == self.network
     }
 }

@@ -60,7 +60,7 @@ fn is_excluded_network(cfg: &Config, addr: u32) -> bool {
 }
 
 /// Ban Set backend used by the workflow (resolve, Ban add, Unban delete).
-pub trait BanSetBackend {
+pub(crate) trait BanSetBackend {
     /// Ensure the Ban Set exists and is usable (ADR-0001: missing/invalid → error).
     fn resolve(&mut self) -> Result<(), BanSetError>;
 
@@ -75,7 +75,7 @@ pub trait BanSetBackend {
 }
 
 /// Journal backend: MESSAGE strings in the Journal Window for one unit.
-pub trait JournalBackend {
+pub(crate) trait JournalBackend {
     fn messages_in_window(
         &mut self,
         unit: &str,
@@ -109,24 +109,24 @@ pub enum WorkflowError {
 
 /// Summary counters for one `exec` workflow run.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct WorkflowStats {
-    pub unbanned: u64,
-    pub banned: u64,
+pub(crate) struct WorkflowStats {
+    pub(crate) unbanned: u64,
+    pub(crate) banned: u64,
 }
 
 /// Summary counters for one Sync run (ADR-0008).
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct SyncStats {
-    pub unbanned: u64,
+pub(crate) struct SyncStats {
+    pub(crate) unbanned: u64,
     /// Currently banned rows for which `add_element` was attempted (incl. already present).
-    pub ensured: u64,
+    pub(crate) ensured: u64,
 }
 
 /// Run Unban pass then Ban pass for one Instance (SPEC §10.2–§10.3).
 ///
 /// Callers must already hold the Instance lock and have opened the Ban Ledger.
 /// `now` is Unix seconds at run start and is used consistently for the run.
-pub fn run_passes(
+pub(crate) fn run_passes(
     cfg: &Config,
     ledger: &BanLedger,
     ban_set: &mut impl BanSetBackend,
@@ -146,7 +146,7 @@ pub fn run_passes(
 ///
 /// Callers must already hold the Instance lock, have opened the Ban Ledger, and
 /// resolved the Ban Set. `now` is Unix seconds at run start.
-pub fn run_manual_unban(
+pub(crate) fn run_manual_unban(
     cfg: &BanSetInstance,
     ledger: &BanLedger,
     ban_set: &mut impl BanSetBackend,
@@ -176,7 +176,7 @@ pub fn run_manual_unban(
 ///
 /// Callers must already hold the Instance lock and have opened the Ban Ledger.
 /// Does not read the journal or mutate Ban Clock / `violations_count` on the ensure pass.
-pub fn run_sync_passes(
+pub(crate) fn run_sync_passes(
     ledger: &BanLedger,
     ban_set: &mut impl BanSetBackend,
     now: u64,

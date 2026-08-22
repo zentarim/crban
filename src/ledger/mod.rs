@@ -10,11 +10,11 @@ use crate::ipv4::format_ipv4;
 
 /// One Ban Ledger row in domain types.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct LedgerRow {
-    pub ipv4: u32,
-    pub violations_count: u64,
+pub(crate) struct LedgerRow {
+    pub(crate) ipv4: u32,
+    pub(crate) violations_count: u64,
     /// Ban Clock: `> 0` expiry, `< 0` Unban History, `0` neither (read-time only).
-    pub ban_clock: i64,
+    pub(crate) ban_clock: i64,
 }
 
 /// Ban Ledger errors.
@@ -38,7 +38,7 @@ pub enum LedgerError {
 }
 
 /// Open Ban Ledger for one Instance; creates DB/table/indexes if missing.
-pub struct BanLedger {
+pub(crate) struct BanLedger {
     conn: Connection,
     instance_name: String,
     sqlite_path: PathBuf,
@@ -46,7 +46,7 @@ pub struct BanLedger {
 
 impl BanLedger {
     /// Open (or create) the SQLite Ban Ledger and bootstrap the Instance table.
-    pub fn open(sqlite_path: &Path, instance_name: &str) -> Result<Self, LedgerError> {
+    pub(crate) fn open(sqlite_path: &Path, instance_name: &str) -> Result<Self, LedgerError> {
         let conn = Connection::open(sqlite_path).map_err(|source| LedgerError::Sqlite {
             sqlite_path: sqlite_path.to_owned(),
             source,
@@ -61,7 +61,10 @@ impl BanLedger {
     }
 
     /// Open an existing Ban Ledger for read commands; does not create DB or table.
-    pub fn open_existing(sqlite_path: &Path, instance_name: &str) -> Result<Self, LedgerError> {
+    pub(crate) fn open_existing(
+        sqlite_path: &Path,
+        instance_name: &str,
+    ) -> Result<Self, LedgerError> {
         if !sqlite_path.exists() {
             return Err(LedgerError::MissingDatabase {
                 sqlite_path: sqlite_path.to_owned(),
@@ -87,7 +90,7 @@ impl BanLedger {
     }
 
     /// Instance table name (validated config identity).
-    pub fn instance_name(&self) -> &str {
+    pub(crate) fn instance_name(&self) -> &str {
         &self.instance_name
     }
 
@@ -134,7 +137,7 @@ impl BanLedger {
     }
 
     /// Load a row by IPv4, if present.
-    pub fn get_row(&self, ipv4: u32) -> Result<Option<LedgerRow>, LedgerError> {
+    pub(crate) fn get_row(&self, ipv4: u32) -> Result<Option<LedgerRow>, LedgerError> {
         let table = self.quoted_table();
         let sql = format!("SELECT ipv4, violations_count, ban_clock FROM {table} WHERE ipv4 = ?1");
         let mut stmt = self
@@ -167,7 +170,7 @@ impl BanLedger {
     }
 
     /// True iff a row exists with `ban_clock > now` (active ban expiry).
-    pub fn is_banned(&self, ipv4: u32, now: u64) -> Result<bool, LedgerError> {
+    pub(crate) fn is_banned(&self, ipv4: u32, now: u64) -> Result<bool, LedgerError> {
         let now_i = unix_secs_to_i64(now, &self.instance_name, "now");
         match self.get_row(ipv4)? {
             Some(row) => Ok(row.ban_clock > now_i),
@@ -176,7 +179,7 @@ impl BanLedger {
     }
 
     /// IPv4 addresses with `0 < ban_clock <= now` (expired bans).
-    pub fn expired_ipv4s(&self, now: u64) -> Result<Vec<u32>, LedgerError> {
+    pub(crate) fn expired_ipv4s(&self, now: u64) -> Result<Vec<u32>, LedgerError> {
         self.ipv4s_where(
             "ban_clock > 0 AND ban_clock <= ?1",
             unix_secs_to_i64(now, &self.instance_name, "now"),
@@ -184,7 +187,7 @@ impl BanLedger {
     }
 
     /// IPv4 addresses currently banned (`ban_clock > now`).
-    pub fn currently_banned_ipv4s(&self, now: u64) -> Result<Vec<u32>, LedgerError> {
+    pub(crate) fn currently_banned_ipv4s(&self, now: u64) -> Result<Vec<u32>, LedgerError> {
         self.ipv4s_where(
             "ban_clock > ?1",
             unix_secs_to_i64(now, &self.instance_name, "now"),
@@ -211,7 +214,7 @@ impl BanLedger {
     }
 
     /// Upsert ban state after a successful Ban Set Element add (final domain values).
-    pub fn upsert_ban(
+    pub(crate) fn upsert_ban(
         &self,
         ipv4: u32,
         violations_count: u64,
@@ -238,7 +241,7 @@ impl BanLedger {
 
     /// Record Unban History (`ban_clock = -now`) after a successful Ban Set Element delete.
     /// Leaves `violations_count` unchanged.
-    pub fn record_unban(&self, ipv4: u32, now: u64) -> Result<(), LedgerError> {
+    pub(crate) fn record_unban(&self, ipv4: u32, now: u64) -> Result<(), LedgerError> {
         let table = self.quoted_table();
         let ban_clock = unban_history_ban_clock(now, &self.instance_name);
         let sql = format!("UPDATE {table} SET ban_clock = ?1 WHERE ipv4 = ?2");
@@ -249,7 +252,7 @@ impl BanLedger {
     }
 
     /// Active Bans: `ban_clock > 0`, ordered by Ban Clock ascending then IPv4 ascending.
-    pub fn list_active_bans(&self) -> Result<Vec<LedgerRow>, LedgerError> {
+    pub(crate) fn list_active_bans(&self) -> Result<Vec<LedgerRow>, LedgerError> {
         let table = self.quoted_table();
         let sql = format!(
             "SELECT ipv4, violations_count, ban_clock FROM {table} \
@@ -259,7 +262,7 @@ impl BanLedger {
     }
 
     /// Unban History: `ban_clock < 0`, most recent Unban first (Ban Clock ascending).
-    pub fn list_unban_history(&self) -> Result<Vec<LedgerRow>, LedgerError> {
+    pub(crate) fn list_unban_history(&self) -> Result<Vec<LedgerRow>, LedgerError> {
         let table = self.quoted_table();
         let sql = format!(
             "SELECT ipv4, violations_count, ban_clock FROM {table} \
@@ -343,7 +346,7 @@ impl BanLedger {
 }
 
 /// Convert Unix seconds (or other `u64` domain) to SQLite / Ban Clock `i64`, clamping on overflow.
-pub fn unix_secs_to_i64(value: u64, instance: &str, column: &str) -> i64 {
+pub(crate) fn unix_secs_to_i64(value: u64, instance: &str, column: &str) -> i64 {
     if value > i64::MAX as u64 {
         warn!(
             "Ban Ledger write clamp: instance={instance} column={column} original={value} clamped={}",
@@ -356,7 +359,7 @@ pub fn unix_secs_to_i64(value: u64, instance: &str, column: &str) -> i64 {
 }
 
 /// Unban History Ban Clock: `-now` (ADR-0005).
-pub fn unban_history_ban_clock(now: u64, instance: &str) -> i64 {
+fn unban_history_ban_clock(now: u64, instance: &str) -> i64 {
     -unix_secs_to_i64(now, instance, "ban_clock")
 }
 

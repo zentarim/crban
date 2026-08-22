@@ -1,18 +1,18 @@
 //! crban library: config, duration, ipv4, lock, Ban Ledger, workflow, nl_socket, nft, ipset, journal, status, timefmt.
 
-pub mod argv;
-pub mod config;
-pub mod duration;
-pub mod ipset;
-pub mod ipv4;
-pub mod journal;
-pub mod ledger;
-pub mod lock;
-pub mod nft;
-pub mod nl_socket;
-pub mod status;
-pub mod timefmt;
-pub mod workflow;
+pub(crate) mod argv;
+pub(crate) mod config;
+pub(crate) mod duration;
+pub(crate) mod ipset;
+pub(crate) mod ipv4;
+pub(crate) mod journal;
+pub(crate) mod ledger;
+pub(crate) mod lock;
+pub(crate) mod nft;
+pub(crate) mod nl_socket;
+pub(crate) mod status;
+pub(crate) mod timefmt;
+pub(crate) mod workflow;
 
 use std::collections::HashSet;
 use std::io::{self, Write};
@@ -22,24 +22,24 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use log::info;
 use thiserror::Error;
 
-pub use argv::{
-    ArgvError, ParseOutcome, ParsedArgv, help_text, parse_args, parse_args_with_stdin, version_text,
-};
-
+pub use argv::{ArgvError, ParseOutcome, ParsedArgv, help_text, parse_args, version_text};
 pub use config::{
     BanSetInstance, BanSetTarget, Config, ConfigError, LedgerInstance, OptionBag, ValidatedConfig,
 };
-pub use duration::ban_duration_secs;
-pub use ipset::IpsetBanSet;
-pub use ipv4::{Ipv4Cidr, ParseIpv4CidrError, ParseIpv4Error, format_ipv4, parse_ipv4};
-pub use journal::SystemJournal;
-pub use ledger::{BanLedger, LedgerError, LedgerRow};
-pub use lock::{InstanceLock, LockError, lock_path};
-pub use nft::NftTables;
+pub use ipv4::{Ipv4Cidr, ParseIpv4CidrError, ParseIpv4Error, parse_ipv4};
+pub use ledger::LedgerError;
+pub use lock::LockError;
 pub use status::StatusError;
-pub use workflow::{
-    BanSetBackend, BanSetError, JournalBackend, JournalError, SyncStats, WorkflowError,
-    WorkflowStats, run_manual_unban, run_passes, run_sync_passes,
+pub use timefmt::TimeFormatError;
+pub use workflow::{BanSetError, JournalError, WorkflowError};
+
+use ipset::IpsetBanSet;
+use journal::SystemJournal;
+use ledger::BanLedger;
+use lock::InstanceLock;
+use nft::NftTables;
+use workflow::{
+    BanSetBackend, SyncStats, WorkflowStats, run_manual_unban, run_passes, run_sync_passes,
 };
 
 /// CLI `--command` values (ADR-0006, ADR-0008).
@@ -176,7 +176,7 @@ pub fn run_command(
 }
 
 /// Run one Instance: config → lock → Ban Ledger → Ban Set → Unban → journal → Ban.
-pub fn run_exec(cfg: &Config) -> Result<WorkflowStats, RunError> {
+pub(crate) fn run_exec(cfg: &Config) -> Result<WorkflowStats, RunError> {
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_err(RunError::Clock)?
@@ -195,7 +195,7 @@ pub fn run_exec(cfg: &Config) -> Result<WorkflowStats, RunError> {
 }
 
 /// Manually Unban one IPv4: config → lock → Ban Ledger → Ban Set → workflow.
-pub fn run_unban(cfg: &BanSetInstance, ipv4: u32) -> Result<(), RunError> {
+pub(crate) fn run_unban(cfg: &BanSetInstance, ipv4: u32) -> Result<(), RunError> {
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_err(RunError::Clock)?
@@ -210,7 +210,7 @@ pub fn run_unban(cfg: &BanSetInstance, ipv4: u32) -> Result<(), RunError> {
 }
 
 /// Sync one Instance: config → lock → Ban Ledger → Unban expired → ensure Elements.
-pub fn run_sync(cfg: &BanSetInstance) -> Result<SyncStats, RunError> {
+pub(crate) fn run_sync(cfg: &BanSetInstance) -> Result<SyncStats, RunError> {
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_err(RunError::Clock)?
