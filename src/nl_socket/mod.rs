@@ -21,7 +21,7 @@ impl From<NlSocketError> for crate::workflow::BanSetError {
 pub struct NLSocket(*mut ffi::mnl_socket);
 
 /// Open and bind a netlink socket on `bus` with auto-assigned port id.
-pub fn open_nl_socket(bus: i32) -> Result<NLSocket, NlSocketError> {
+fn open_nl_socket(bus: i32) -> Result<NLSocket, NlSocketError> {
     // SAFETY: open/bind/close follow libmnl socket lifecycle.
     unsafe {
         let nl = ffi::mnl_socket_open(bus);
