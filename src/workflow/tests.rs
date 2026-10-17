@@ -780,3 +780,91 @@ fn already_banned_and_excluded_skips_without_refresh() {
     assert_eq!(row.ban_clock, 5_000);
     assert!(!ban_set.ops.iter().any(|op| matches!(op, BanSetOp::Add(_))));
 }
+
+#[test]
+fn exec_restores_missing_element_without_touching_ledger() {
+    let dir = tempfile::tempdir().unwrap();
+    let (cfg, ledger) = fixture(&dir, 2);
+    let still = ip("203.0.113.5");
+    ledger.upsert_ban(still, 3, 5_000).unwrap();
+    let mut ban_set = MockBanSet::new(); // emptied, e.g. by a reboot
+    let mut journal = MockJournal::new(vec![]);
+
+    let stats = run_passes(&cfg, &ledger, &mut ban_set, &mut journal, 1_000).unwrap();
+    assert_eq!(stats.restored, 1);
+    assert_eq!(stats.banned, 0);
+    assert!(ban_set.elements.contains(&still));
+    let row = ledger.get_row(still).unwrap().unwrap();
+    assert_eq!((row.violations_count, row.ban_clock), (3, 5_000));
+    assert_eq!(journal.calls, 1);
+}
+
+#[test]
+fn restore_adds_only_missing_and_leaves_orphans() {
+    let dir = tempfile::tempdir().unwrap();
+    let (cfg, ledger) = fixture(&dir, 2);
+    let present = ip("203.0.113.6");
+    let missing = ip("203.0.113.7");
+    let orphan = ip("192.0.2.99");
+    ledger.upsert_ban(present, 1, 5_000).unwrap();
+    ledger.upsert_ban(missing, 1, 5_000).unwrap();
+    let mut ban_set = MockBanSet::new();
+    ban_set.elements.insert(present);
+    ban_set.elements.insert(orphan);
+    let mut journal = MockJournal::new(vec![]);
+
+    let stats = run_passes(&cfg, &ledger, &mut ban_set, &mut journal, 1_000).unwrap();
+    assert_eq!(stats.restored, 1);
+    assert_eq!(ban_set.ops, vec![BanSetOp::Resolve, BanSetOp::Add(missing)]);
+    assert!(ban_set.elements.contains(&orphan));
+}
+
+#[test]
+fn restore_skips_expired_rows_and_runs_before_unban() {
+    let dir = tempfile::tempdir().unwrap();
+    let (cfg, ledger) = fixture(&dir, 2);
+    let expired = ip("198.51.100.8");
+    let still = ip("203.0.113.8");
+    ledger.upsert_ban(expired, 2, 90).unwrap();
+    ledger.upsert_ban(still, 2, 500).unwrap();
+    let mut ban_set = MockBanSet::new();
+    let mut journal = MockJournal::new(vec![]);
+
+    let stats = run_passes(&cfg, &ledger, &mut ban_set, &mut journal, 100).unwrap();
+    assert_eq!((stats.restored, stats.unbanned), (1, 1));
+    assert_eq!(
+        ban_set.ops,
+        vec![
+            BanSetOp::Resolve,
+            BanSetOp::Add(still),
+            BanSetOp::Delete(expired)
+        ]
+    );
+    assert!(!ban_set.elements.contains(&expired));
+}
+
+#[test]
+fn restore_ban_set_failure_is_fail_fast() {
+    let dir = tempfile::tempdir().unwrap();
+    let (cfg, ledger) = fixture(&dir, 2);
+    let still = ip("203.0.113.9");
+    let expired = ip("198.51.100.9");
+    ledger.upsert_ban(still, 1, 5_000).unwrap();
+    ledger.upsert_ban(expired, 1, 90).unwrap();
+    let mut ban_set = MockBanSet::new();
+    ban_set.fail_add = Some(still);
+    let mut journal = MockJournal::new(vec![]);
+
+    let err = run_passes(&cfg, &ledger, &mut ban_set, &mut journal, 1_000).unwrap_err();
+    assert!(matches!(err, WorkflowError::BanSet(_)));
+    assert_eq!(journal.calls, 0);
+    assert_eq!(ledger.get_row(expired).unwrap().unwrap().ban_clock, 90);
+}
+
+#[test]
+fn restore_info_line_includes_instance_and_ipv4() {
+    assert_eq!(
+        restore_info_line("ssh", ip("192.0.2.5")),
+        "instance=ssh restore ipv4=192.0.2.5"
+    );
+}

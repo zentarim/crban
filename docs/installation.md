@@ -54,8 +54,9 @@ sudo systemctl enable --now nftables.service
 ```
 
 After reboot, `nftables.service` restores the empty/plain `crban_ssh` set and
-the drop rule. Enable Sync with an `After=` on that bring-up so Ban Ledger
-Elements return into the set:
+the drop rule. The next timer `exec` re-adds Ban Ledger Elements into the set
+(ADR-0019). Optionally enable Sync with an `After=` on that bring-up so they
+return before the first tick:
 
 ```bash
 # /etc/systemd/system/crban-sync@ssh.service.d/after-nftables.conf
@@ -67,7 +68,7 @@ sudo systemctl enable --now crban-sync@ssh.service
 
 Do not rely on saving the live ruleset alone to keep banned Elements across
 reboot while crban is running: Ban Clock / Elements belong in the Ban Ledger;
-Sync re-adds them. Update `/etc/nftables.conf` only when you change the
+`exec` (or Sync) re-adds them. Update `/etc/nftables.conf` only when you change the
 operator-owned set shape or nft policy (not after every Ban).
 
 ## Example ipset / iptables objects
@@ -113,8 +114,9 @@ sudo netfilter-persistent save
 ```
 
 After reboot, `netfilter-persistent` restores the empty/plain `crban_ssh` set and
-the INPUT match. Enable Sync with an `After=` on that bring-up so Ban Ledger
-Elements return into the set:
+the INPUT match. The next timer `exec` re-adds Ban Ledger Elements into the set
+(ADR-0019). Optionally enable Sync with an `After=` on that bring-up so they
+return before the first tick:
 
 ```bash
 # /etc/systemd/system/crban-sync@ssh.service.d/after-netfilter.conf
@@ -126,7 +128,7 @@ sudo systemctl enable --now crban-sync@ssh.service
 
 Do not rely on `netfilter-persistent save` alone to keep banned Elements across
 reboot while crban is running: Ban Clock / Elements belong in the Ban Ledger;
-Sync re-adds them. Save again only when you change the operator-owned set shape
+`exec` (or Sync) re-adds them. Save again only when you change the operator-owned set shape
 or iptables policy (not after every Ban).
 
 ## Example config and systemd units
@@ -139,7 +141,7 @@ or iptables policy (not after every Ban).
 - [`examples/ssh-ipset-half-day.iptables`](../examples/ssh-ipset-half-day.iptables) — ipset + iptables drop for the half-day Journal Window Instance
 - [`examples/systemd/crban@.service`](../examples/systemd/crban@.service) — oneshot template (`exec`)
 - [`examples/systemd/crban@.timer`](../examples/systemd/crban@.timer) — timer template
-- [`examples/systemd/crban-sync@.service`](../examples/systemd/crban-sync@.service) — boot Sync oneshot (restore Elements after reboot; add your own `After=` for Ban Set bring-up)
+- [`examples/systemd/crban-sync@.service`](../examples/systemd/crban-sync@.service) — optional boot Sync oneshot (restore Elements before the first timer `exec`; add your own `After=` for Ban Set bring-up)
 - [`examples/bash-completion/crban`](../examples/bash-completion/crban) — bash completion for `--command`, `--config`, Instance long flags, and `--ipv4`
 
 ## Debian package (recommended)

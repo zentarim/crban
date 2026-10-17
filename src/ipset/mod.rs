@@ -29,6 +29,8 @@ const MNL_CB_OK: i32 = 1;
 pub(crate) struct IpsetBanSet {
     name: CString,
     resolved: bool,
+    /// Members from the `resolve` dump; dropped on any Element change.
+    resolved_members: Option<HashSet<u32>>,
 }
 
 impl IpsetBanSet {
@@ -47,6 +49,7 @@ impl IpsetBanSet {
         Ok(Self {
             name,
             resolved: false,
+            resolved_members: None,
         })
     }
 
@@ -64,16 +67,19 @@ impl BanSetBackend for IpsetBanSet {
         let dump = list_dump(&self.name)?;
         validate_list_header(&dump.header)?;
         self.resolved = true;
+        self.resolved_members = Some(dump.members);
         Ok(())
     }
 
     fn add_element(&mut self, ipv4: u32) -> Result<(), BanSetError> {
         let name = self.require_resolved()?.clone();
+        self.resolved_members = None;
         elem_op(&name, ipv4, ffi::IPSET_CMD_ADD as u16, "add element", true)
     }
 
     fn delete_element(&mut self, ipv4: u32) -> Result<(), BanSetError> {
         let name = self.require_resolved()?.clone();
+        self.resolved_members = None;
         elem_op(
             &name,
             ipv4,
@@ -85,7 +91,11 @@ impl BanSetBackend for IpsetBanSet {
 
     fn list_elements(&mut self) -> Result<HashSet<u32>, BanSetError> {
         let name = self.require_resolved()?.clone();
-        Ok(list_dump(&name)?.members)
+        // Reuse the `resolve` dump once when no Element changed since (ADR-0019).
+        match self.resolved_members.take() {
+            Some(members) => Ok(members),
+            None => Ok(list_dump(&name)?.members),
+        }
     }
 }
 
@@ -453,5 +463,28 @@ mod integration {
         set.delete_element(ip).expect("idempotent delete");
         let listed = set.list_elements().expect("list after delete");
         assert!(!listed.contains(&ip), "listed={listed:?}");
+    }
+
+    #[test]
+    fn list_reuses_resolve_dump_then_dumps_again_when_configured() {
+        let Some(name) = test_set() else {
+            eprintln!(
+                "skipping list_reuses_resolve_dump_then_dumps_again_when_configured: set CRBAN_TEST_IPSET"
+            );
+            return;
+        };
+
+        let ip = 0xc000_020a; // 192.0.2.10
+        let mut seed = IpsetBanSet::new(&name).expect("construct");
+        seed.resolve().expect("resolve");
+        seed.add_element(ip).expect("add");
+
+        let mut set = IpsetBanSet::new(&name).expect("construct");
+        set.resolve().expect("resolve");
+        let cached = set.list_elements().expect("list from resolve dump");
+        assert!(cached.contains(&ip), "cached={cached:?}");
+        let fresh = set.list_elements().expect("list from new dump");
+        assert_eq!(cached, fresh);
+        set.delete_element(ip).expect("cleanup");
     }
 }

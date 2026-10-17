@@ -73,8 +73,8 @@ Flags may appear in any order; **merge order is left-to-right argv** (ADR-0014).
 ### Global flags
 
 - `--command` — required (no default). Values:
-  - `exec` — Ban/Unban oneshot (timer path).
-  - `sync` — Unban expired Active Bans, then ensure Elements for currently banned rows (ADR-0007, ADR-0008). No journal read.
+  - `exec` — Restore/Unban/Ban oneshot (timer path); re-adds missing Elements for currently banned rows (ADR-0019).
+  - `sync` — Unban expired Active Bans, then ensure Elements for currently banned rows (ADR-0008). No journal read.
   - `active` — list Active Bans from the Ban Ledger; verify Elements in the Ban Set (ADR-0006).
   - `history` — list Unban History from the Ban Ledger only.
   - `unban` — manual Unban of one IPv4 address (ADR-0011). Requires `--ipv4`. No journal read.
@@ -304,6 +304,7 @@ Let `now` be Unix seconds at process start.
 4. Acquire the **Ban Ledger table lock** at `{sqlite_path}.<instance_name>.lock` (exclusive, non-blocking; ADR-0018). If the lock is held or cannot be created → exit non-zero.
 5. Open Ban Ledger; `CREATE TABLE IF NOT EXISTS` / indexes (when the command bootstraps the ledger).
 6. Resolve Ban Set from merged config; fail if missing or invalid (ADR-0001, ADR-0010).
+7. `exec` only — **Restore pass** (ADR-0019): list the Ban Set's Elements once (ipset reuses the resolve dump), then for each Ban Ledger row with `ban_clock > now` whose Element is absent, add it. Do **not** change Ban Clock or `violations_count`; Elements with no currently banned row are left alone. Log `instance=… restore ipv4=…` at `info` per address and a `warn` summary when any Element was restored. Fail-fast on Ban Set/ledger error.
 
 ### 10.2 Unban pass (first — ADR-0002)
 
@@ -343,7 +344,7 @@ Same startup as §10.1 (lock, bootstrap Ban Ledger, resolve Ban Set). Then:
 1. **Unban pass** — identical to §10.2 (expired Active Bans only; ADR-0012).
 2. **Ensure pass** — for each Ban Ledger row with `ban_clock > now`, idempotently add the Element to the Ban Set. Do **not** change Ban Clock or `violations_count`. Already-present Element → success. Elements in the Ban Set with no currently banned row are left alone.
 3. Fail-fast on the first Ban Set/ledger error (no best-effort continue).
-4. `exec` does **not** run the ensure pass (ADR-0007).
+4. `exec` runs the diff-based Restore pass instead (§10.1 step 7, ADR-0019); Sync re-adds every currently banned Element and counts already-present ones in `ensured=`.
 
 **Sync / `exec` Unban caveat (ADR-0012):** Neither Sync nor the timer `exec` Unban pass removes an address merely because it was added to `exclude_networks` between runs. An already-banned address that later matches an Excluded Network stays banned until Ban Clock expiry or `--command unban`.
 
@@ -389,7 +390,7 @@ Before crban can Ban effectively, the operator must provide (outside this binary
 1. A Ban Set named in config:
    - **nft:** an `ip` family nftables table and set, plus a chain/rule that drops/rejects traffic matching that set.
    - **ipset:** a plain `hash:ip family inet` Ipset **without timeout/counters/skbinfo**, plus an iptables (or equivalent) rule that matches that set for drop/reject. On Debian/Ubuntu-style hosts, `iptables-persistent` may be used together with `ipset-persistent` (via `netfilter-persistent`): install both, `systemctl enable --now netfilter-persistent.service`, load the operator set/rules (e.g. `examples/ssh.iptables`), then `netfilter-persistent save`. Pair with Sync and `After=netfilter-persistent.service` so Elements return from the Ban Ledger (README has a full ssh example).
-2. systemd unit + timer invoking `crban --command exec --config ...` with sufficient privileges (e.g. CAP_NET_ADMIN / root as required for Ban Set backends and journal). Optional boot Sync oneshot (`crban-sync@.service`) before the timer `exec` (ADR-0008). Shipped `crban@.service` / `crban-sync@.service` do not hard-depend on `nftables.service`; operators should add `After=` for their own Ban Set bring-up (nftables, `ipset-persistent` / `iptables-persistent` / `netfilter-persistent`, etc.).
+2. systemd unit + timer invoking `crban --command exec --config ...` with sufficient privileges (e.g. CAP_NET_ADMIN / root as required for Ban Set backends and journal). `exec` restores Elements lost across reboot on its first tick after the Ban Set exists (ADR-0019); the optional boot Sync oneshot (`crban-sync@.service`) restores them before that tick (ADR-0008). Shipped `crban@.service` / `crban-sync@.service` do not hard-depend on `nftables.service`; operators should add `After=` for their own Ban Set bring-up (nftables, `ipset-persistent` / `iptables-persistent` / `netfilter-persistent`, etc.).
 3. Writable path for `sqlite_path` and the Instance lock file.
 
 ---
@@ -404,7 +405,7 @@ Before crban can Ban effectively, the operator must provide (outside this binary
 | [0004](./adr/0004-nft-first-then-ledger.md) | Ban Set first, then ledger; per-Instance lock; idempotent Ban add and Unban delete |
 | [0005](./adr/0005-signed-ban-clock.md) | Ban Clock sign regimes; Unban writes Unban History as `-now` |
 | [0006](./adr/0006-cli-commands-active-ban-status.md) | Mandatory `--command`; `active` / `history` |
-| [0007](./adr/0007-sync-only-element-repair.md) | Element repair is Sync-only; `exec` stays journal Ban/Unban |
+| [0007](./adr/0007-sync-only-element-repair.md) | Element repair is Sync-only; `exec` stays journal Ban/Unban (superseded by 0019) |
 | [0008](./adr/0008-command-sync.md) | `--command sync`; example `crban-sync@.service` |
 | [0009](./adr/0009-deb-remove-drops-ban-ledger.md) | Deb remove drops Ban Ledger under `/var/lib/crban` |
 | [0010](./adr/0010-dual-ban-set-backends.md) | Dual Ban Set backends (nft + ipset); one trait; always linked; explicit `firewall` |
@@ -415,3 +416,4 @@ Before crban can Ban effectively, the operator must provide (outside this binary
 | [0015](./adr/0015-local-date-format-default.md) | Default `DATE_FORMAT` is local `YYYY-MM-DDThh:mm:ss`; `%s` escape hatch; no zone tag |
 | [0017](./adr/0017-pcre2-regexp-engine.md) | Instance regexp is PCRE2 (`pcre2` crate), byte mode + JIT; match error skips the MESSAGE |
 | [0018](./adr/0018-lock-per-ban-ledger-table.md) | Lock file keyed on Ban Ledger table: `{sqlite_path}.<instance_name>.lock` |
+| [0019](./adr/0019-exec-restores-missing-elements.md) | `exec` re-adds missing Elements for currently banned rows by diff; Ledger unchanged |
