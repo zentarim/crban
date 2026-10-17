@@ -1,4 +1,4 @@
-//! Per-Instance exclusive file lock (SPEC §10 / ADR-0004).
+//! Per-Ban-Ledger-table exclusive file lock (SPEC §10 / ADR-0004, ADR-0018).
 
 use std::fs::{File, OpenOptions};
 use std::path::{Path, PathBuf};
@@ -22,13 +22,11 @@ pub enum LockError {
     Flock { path: PathBuf, errno: Errno },
 }
 
-/// Compute the lock path: `{dir(sqlite_path)}/crban-<instance_name>.lock`.
+/// Compute the lock path: `{sqlite_path}.<instance_name>.lock`, one per Ban Ledger table (ADR-0018).
 fn lock_path(sqlite_path: &Path, instance_name: &str) -> PathBuf {
-    let dir = sqlite_path
-        .parent()
-        .filter(|p| !p.as_os_str().is_empty())
-        .unwrap_or_else(|| Path::new("."));
-    dir.join(format!("crban-{instance_name}.lock"))
+    let mut path = sqlite_path.as_os_str().to_owned();
+    path.push(format!(".{instance_name}.lock"));
+    PathBuf::from(path)
 }
 
 /// Held exclusive non-blocking flock; unlocks on drop.

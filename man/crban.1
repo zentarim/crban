@@ -556,12 +556,10 @@ The Ban Ledger path is chosen by
 in the Instance config
 (example value:
 .IR /var/lib/crban/ssh.db ).
-The per-Instance lock file is
-.BI crban\- instance_name .lock
-beside
-.IR sqlite_path
+The lock file is
+.IB sqlite_path . instance_name .lock
 (for example
-.IR /var/lib/crban/crban\-ssh.lock ).
+.IR /var/lib/crban/ssh.db.ssh.lock ).
 .TP
 .I /lib/systemd/system/crban@.service
 .TQ
