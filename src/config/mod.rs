@@ -497,10 +497,9 @@ fn validate_instance_name(name: &str) -> Result<(), ConfigError> {
     }
 }
 
-/// Compile an Instance regexp as PCRE2 in UTF mode with JIT when available (ADR-0017).
+/// Compile an Instance regexp as byte-mode PCRE2 (no UTF) with JIT when available (ADR-0017).
 fn compile_regexp(pattern: &str) -> Result<Regex, ConfigError> {
     Ok(RegexBuilder::new()
-        .utf(true)
         .jit_if_available(jit_enabled())
         .build(pattern)?)
 }

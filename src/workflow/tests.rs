@@ -64,13 +64,17 @@ impl BanSetBackend for MockBanSet {
 }
 
 struct MockJournal {
-    messages: Vec<String>,
+    messages: Vec<Vec<u8>>,
     fail: bool,
     calls: u32,
 }
 
 impl MockJournal {
     fn new(messages: Vec<String>) -> Self {
+        Self::from_bytes(messages.into_iter().map(String::into_bytes).collect())
+    }
+
+    fn from_bytes(messages: Vec<Vec<u8>>) -> Self {
         Self {
             messages,
             fail: false,
@@ -85,7 +89,7 @@ impl JournalBackend for MockJournal {
         _unit: &str,
         _window_secs: u64,
         _now: u64,
-    ) -> Result<Vec<String>, JournalError> {
+    ) -> Result<Vec<Vec<u8>>, JournalError> {
         self.calls += 1;
         if self.fail {
             return Err(JournalError("journal unavailable".into()));
@@ -428,9 +432,36 @@ fn match_error_skips_message_without_failing_run() {
 }
 
 #[test]
-fn non_ascii_message_matches_in_utf_mode() {
+fn invalid_utf8_message_still_matches() {
     let dir = tempfile::tempdir().unwrap();
-    let (cfg, ledger) = fixture_with_regexp(&dir, r"пользователь . с (?<ipv4>\S+)");
+    let (cfg, ledger) = fixture_with_regexp(&dir, r"user .+ from (?<ipv4>\S+)");
+    let mut ban_set = MockBanSet::new();
+    let mut journal = MockJournal::from_bytes(vec![b"user \xff\xfeadm from 192.0.2.96".to_vec()]);
+
+    let stats = run_passes(&cfg, &ledger, &mut ban_set, &mut journal, 100).unwrap();
+    assert_eq!(stats.banned, 1);
+    assert!(ledger.get_row(ip("192.0.2.96")).unwrap().is_some());
+}
+
+#[test]
+fn utf_opt_in_skips_invalid_utf8_message() {
+    let dir = tempfile::tempdir().unwrap();
+    let (cfg, ledger) = fixture_with_regexp(&dir, r"(*UTF)from (?<ipv4>\S+)");
+    let mut ban_set = MockBanSet::new();
+    let mut journal = MockJournal::from_bytes(vec![
+        b"\xff from 192.0.2.97".to_vec(),
+        b"from 192.0.2.98".to_vec(),
+    ]);
+
+    let stats = run_passes(&cfg, &ledger, &mut ban_set, &mut journal, 100).unwrap();
+    assert_eq!(stats.banned, 1);
+    assert!(ledger.get_row(ip("192.0.2.97")).unwrap().is_none());
+}
+
+#[test]
+fn non_ascii_literal_matches_in_byte_mode() {
+    let dir = tempfile::tempdir().unwrap();
+    let (cfg, ledger) = fixture_with_regexp(&dir, r"пользователь ё с (?<ipv4>\S+)");
     let mut ban_set = MockBanSet::new();
     let mut journal = MockJournal::new(vec!["пользователь ё с 192.0.2.95".into()]);
 

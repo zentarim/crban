@@ -267,7 +267,7 @@ Both backends are always compiled and linked (ADR-0010). Workflow talks only to 
 
 ### Regexp rules
 
-- PCRE2 syntax, compiled in UTF mode with JIT when available (ADR-0017). Lookaround and backreferences are allowed.
+- PCRE2 syntax in byte mode (no UTF), compiled with JIT when available (ADR-0017). Lookaround and backreferences are allowed. MESSAGE bytes are matched as-is, including non-UTF-8 ones.
 - Must define named group **`ipv4`**.
 - Each match with a parseable IPv4 in `ipv4` → one Occurrence for that address.
 - Missing / empty / invalid `ipv4` → skip match (do not fail the run).
@@ -375,7 +375,7 @@ Release lock; exit `0` if all steps succeeded.
 | Nft Set | `libnftnl` via FFI |
 | Ipset | `libmnl` (IPSET netlink) via FFI |
 | journal | `libsystemd` via FFI |
-| Regexp | PCRE2 (`libpcre2-8`) via `pcre2` `0.2.11`, UTF mode + JIT (ADR-0017) |
+| Regexp | PCRE2 (`libpcre2-8`) via `pcre2` `0.2.11`, byte mode + JIT (ADR-0017) |
 | Config | TOML |
 | Scheduling | systemd timer + oneshot service |
 | Privileged tests | Cargo feature `integration` (not default); see plan / README |
