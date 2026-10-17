@@ -50,6 +50,11 @@ fn unban_not_banned_info_line(instance: &str, ipv4: u32) -> String {
     )
 }
 
+/// Stderr `info` line for one Element restored from the Ban Ledger (ADR-0019).
+fn restore_info_line(instance: &str, ipv4: u32) -> String {
+    format!("instance={instance} restore ipv4={}", format_ipv4(ipv4))
+}
+
 /// Stderr `info` line when Ban is skipped for an Excluded Network.
 fn exclude_info_line(instance: &str, ipv4: u32) -> String {
     format!("instance={instance} exclude ipv4={}", format_ipv4(ipv4))
@@ -111,6 +116,8 @@ pub enum WorkflowError {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct WorkflowStats {
     pub(crate) unbanned: u64,
+    /// Currently banned rows whose missing Element was re-added (ADR-0019).
+    pub(crate) restored: u64,
     pub(crate) banned: u64,
 }
 
@@ -122,7 +129,7 @@ pub(crate) struct SyncStats {
     pub(crate) ensured: u64,
 }
 
-/// Run Unban pass then Ban pass for one Instance (SPEC §10.2–§10.3).
+/// Run Restore, Unban, then Ban pass for one Instance (SPEC §10.2–§10.3, ADR-0019).
 ///
 /// Callers must already hold the Instance lock and have opened the Ban Ledger.
 /// `now` is Unix seconds at run start and is used consistently for the run.
@@ -136,10 +143,15 @@ pub(crate) fn run_passes(
     ban_set.resolve()?;
     let date_format = date_format_from_env()?;
 
+    let restored = restore_pass(ledger, ban_set, now)?;
     let unbanned = unban_pass(ledger, ban_set, now, &date_format)?;
     let messages = journal.messages_in_window(&cfg.journal_unit, cfg.journal_window_secs, now)?;
     let banned = ban_pass(cfg, ledger, ban_set, messages, now, &date_format)?;
-    Ok(WorkflowStats { unbanned, banned })
+    Ok(WorkflowStats {
+        unbanned,
+        restored,
+        banned,
+    })
 }
 
 /// Manual Unban for one IPv4 (`--command unban`).
@@ -208,6 +220,28 @@ fn unban_pass(
         unbanned += 1;
     }
     Ok(unbanned)
+}
+
+/// Re-add Elements missing for currently banned rows (ADR-0019); others are untouched.
+///
+/// Runs right after resolve, so an ipset backend can reuse the members it just dumped.
+fn restore_pass(
+    ledger: &BanLedger,
+    ban_set: &mut impl BanSetBackend,
+    now: u64,
+) -> Result<u64, WorkflowError> {
+    let present = ban_set.list_elements()?;
+    let mut restored = 0u64;
+    for ipv4 in ledger.currently_banned_ipv4s(now)? {
+        if present.contains(&ipv4) {
+            continue;
+        }
+        // Ban Ledger unchanged: Ban Clock and violations_count stay as recorded.
+        ban_set.add_element(ipv4)?;
+        info!("{}", restore_info_line(ledger.instance_name(), ipv4));
+        restored += 1;
+    }
+    Ok(restored)
 }
 
 fn ensure_pass(

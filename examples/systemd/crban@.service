@@ -1,7 +1,7 @@
 [Unit]
 Description=crban oneshot for Instance %i
-After=network-online.target
-Wants=network-online.target
+# No network-online.target: exec reads only the local journal and netlink, and
+# waiting for it delays the first boot restore of Elements (ADR-0019).
 # Ban Set bring-up is Instance-specific (nftables.service, ipset restore,
 # iptables-persistent + ipset-persistent / netfilter-persistent, a custom
 # oneshot, etc.). Add After= via a drop-in for your host; this unit does not

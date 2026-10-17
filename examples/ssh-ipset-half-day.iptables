@@ -20,8 +20,9 @@
 #   sudo systemctl enable --now netfilter-persistent.service
 #   sudo sh examples/ssh-ipset-half-day.iptables
 #   sudo netfilter-persistent save
-# Pair with crban-sync@.service and After=netfilter-persistent.service so
-# Elements return from the Ban Ledger after bring-up. See README
+# Timer exec re-adds Elements from the Ban Ledger once the set exists; optionally
+# pair with crban-sync@.service and After=netfilter-persistent.service to re-add
+# them right after bring-up. See README
 # "Persist with iptables-persistent + ipset-persistent".
 
 set -eu

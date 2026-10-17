@@ -214,6 +214,9 @@ Extra keys are ignored.
 .TP
 .B exec
 Primary timer command.
+Re-add any missing Ban Set Element for a currently banned address
+.RI ( ban_clock " > " now ;
+Ban Ledger unchanged),
 Unban expired Active Bans, scan the journal window, Ban addresses that meet
 .IR max_occurrence_count ,
 and update the Ban Ledger and Ban Set.
@@ -227,8 +230,12 @@ Unban expired Active Bans, then ensure each currently banned address
 .RI ( ban_clock " > " now )
 has a Ban Set Element
 (idempotent add).
-Use after reboot or after the Ban Set was emptied
-(see
+.B exec
+already restores missing Elements on every run;
+use
+.B sync
+to restore them right away
+(for example at boot via
 .B crban\-sync@.service
 in the package examples).
 No stdout on success.
@@ -501,7 +508,10 @@ and
 .B sync
 emit per-address Unban lines and a run summary;
 .B exec
-also emits per-address Ban lines.
+also emits per-address Restore and Ban lines,
+and a warning with the
+.B restored=
+count when any Element was re-added.
 When
 .B DATE_FORMAT
 is set,
@@ -634,11 +644,14 @@ load the operator rules
 .RI ( examples/ssh.iptables ),
 then run
 .BR "netfilter-persistent save" .
-Use
+Timer
+.B exec
+re-adds Ban Ledger Elements once the Ban Set exists;
+optionally use
 .B crban\-sync@.service
 with
 .B After=netfilter\-persistent.service
-so Ban Ledger Elements are re-added after that bring-up.
+to re-add them right after that bring-up.
 See the package README section on iptables-persistent.
 .SH EXAMPLES
 .nf
@@ -649,7 +662,7 @@ sudo crban \-\-command exec \-\-config /etc/crban/ssh.toml
 # Quieter runs (warnings and errors only)
 sudo env RUST_LOG=warn crban \-\-command exec \-\-config /etc/crban/ssh.toml
 
-# Restore Elements after reboot (pair with crban-sync@.service)
+# Restore Elements now (exec also does this on every run)
 sudo crban \-\-command sync \-\-config /etc/crban/ssh.toml
 
 # Active Bans as TSV on stdout

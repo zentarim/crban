@@ -19,7 +19,7 @@ use std::io::{self, Write};
 use std::str::FromStr;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use log::info;
+use log::{info, warn};
 use thiserror::Error;
 
 pub use argv::{ArgvError, ParseOutcome, ParsedArgv, help_text, parse_args, version_text};
@@ -175,7 +175,7 @@ pub fn run_command(
     }
 }
 
-/// Run one Instance: config → lock → Ban Ledger → Ban Set → Unban → journal → Ban.
+/// Run one Instance: config → lock → Ban Ledger → Ban Set → Restore → Unban → journal → Ban.
 pub(crate) fn run_exec(cfg: &Config) -> Result<WorkflowStats, RunError> {
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -187,9 +187,16 @@ pub(crate) fn run_exec(cfg: &Config) -> Result<WorkflowStats, RunError> {
     let mut ban_set = open_ban_set(&cfg.ban_set)?;
     let mut journal = SystemJournal::new();
     let stats = run_passes(cfg, &ledger, &mut ban_set, &mut journal, now)?;
+    if stats.restored > 0 {
+        // Ban Set lost Elements since the last run (reboot, flush, reload).
+        warn!(
+            "instance={} restored={} missing Elements",
+            cfg.instance_name, stats.restored
+        );
+    }
     info!(
-        "instance={} unbanned={} banned={}",
-        cfg.instance_name, stats.unbanned, stats.banned
+        "instance={} unbanned={} restored={} banned={}",
+        cfg.instance_name, stats.unbanned, stats.restored, stats.banned
     );
     Ok(stats)
 }
