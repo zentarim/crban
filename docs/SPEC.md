@@ -124,7 +124,7 @@ One merged Instance configuration = one Instance. Values may come from `--config
 | `ban_time_secs` | u64 | yes | Base Ban Duration in seconds; must be ≥ 1 |
 | `ban_time_factor` | f64 | yes | Multiplier ≥ 1.0 for exponential growth |
 | `ban_time_max_secs` | u64 | no | Optional cap on Ban Duration; if set, must be ≥ 1 |
-| `regexp` | string | yes | Regex with named capture group `ipv4` |
+| `regexp` | string | yes | PCRE2 pattern with named capture group `ipv4` (ADR-0017) |
 | `sqlite_path` | string | yes | Path to Ban Ledger database file |
 | `exclude_networks` | string array | no | Excluded Networks: IPv4 CIDR strings (`a.b.c.d/n`, `n` in `0..=32`). Bare host without `/` rejected; non-zero host bits → load error. Missing or `[]` = none. Overlaps allowed. IPv6 rejected. Ban-only gate (ADR-0012). |
 
@@ -267,9 +267,11 @@ Both backends are always compiled and linked (ADR-0010). Workflow talks only to 
 
 ### Regexp rules
 
+- PCRE2 syntax, compiled in UTF mode with JIT when available (ADR-0017). Lookaround and backreferences are allowed.
 - Must define named group **`ipv4`**.
 - Each match with a parseable IPv4 in `ipv4` → one Occurrence for that address.
 - Missing / empty / invalid `ipv4` → skip match (do not fail the run).
+- A PCRE2 match error (e.g. match limit from catastrophic backtracking) → `warn`, skip the rest of that MESSAGE (do not fail the run).
 - One MESSAGE may produce multiple Occurrences (several matches and/or several addresses).
 
 ---
@@ -373,6 +375,7 @@ Release lock; exit `0` if all steps succeeded.
 | Nft Set | `libnftnl` via FFI |
 | Ipset | `libmnl` (IPSET netlink) via FFI |
 | journal | `libsystemd` via FFI |
+| Regexp | PCRE2 (`libpcre2-8`) via `pcre2` `0.2.11`, UTF mode + JIT (ADR-0017) |
 | Config | TOML |
 | Scheduling | systemd timer + oneshot service |
 | Privileged tests | Cargo feature `integration` (not default); see plan / README |

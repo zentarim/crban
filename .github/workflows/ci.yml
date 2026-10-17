@@ -24,6 +24,7 @@ jobs:
             libclang-dev \
             libmnl-dev \
             libnftnl-dev \
+            libpcre2-dev \
             libsystemd-dev \
             nftables \
             ipset \

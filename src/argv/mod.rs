@@ -189,7 +189,7 @@ pub fn help_text() -> &'static str {
         "  --ban_time_secs <N>        Base ban duration\n",
         "  --ban_time_factor <N>      Ban duration multiplier\n",
         "  --ban_time_max_secs <N>    Maximum ban duration\n",
-        "  --regexp <PATTERN>         Journal match regexp (named `ipv4` group)\n",
+        "  --regexp <PATTERN>         Journal match PCRE2 pattern (named `ipv4` group)\n",
         "  --sqlite_path <PATH>       Ban Ledger SQLite path\n",
         "  --exclude_networks <CIDR>  Excluded network (repeatable)\n",
         "  -h, --help                 Print help\n",

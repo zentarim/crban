@@ -40,8 +40,10 @@ ensure-cargo-valgrind:
 		cargo install cargo-valgrind --version $(CARGO_VALGRIND_VERSION) --locked; \
 	fi
 
+# PCRE2 JIT off under Valgrind: Memcheck misreports its SIMD over-reads
+# (see docs/testing.md); plain `cargo test` and `make test` exercise JIT.
 unit-test: ensure-cargo-valgrind
-	cargo valgrind test
+	CRBAN_TEST_NO_JIT=1 cargo valgrind test
 
 # Creates Ban Set fixtures if missing (see docs/testing.md):
 #   nft: crban_test / crban_addrs

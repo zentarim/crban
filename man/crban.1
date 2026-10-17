@@ -167,7 +167,7 @@ Optional Ban Duration cap
 when set).
 .TP
 .BI \-\-regexp " PATTERN"
-Journal MESSAGE regexp with named group
+Journal MESSAGE PCRE2 pattern with named group
 .BR ipv4 .
 .TP
 .BI \-\-sqlite_path " PATH"
@@ -375,7 +375,8 @@ optionally capped by
 .IR ban_time_max_secs .
 .TP
 .I regexp
-Regular expression applied to each journal MESSAGE.
+PCRE2 pattern (UTF mode, JIT when available) applied to each journal MESSAGE.
+A match error skips the rest of that MESSAGE with a warning.
 Must define the named capture group
 .BR ipv4 .
 Invalid or missing captures are skipped; one MESSAGE may yield multiple

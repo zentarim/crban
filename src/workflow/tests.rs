@@ -366,6 +366,78 @@ sqlite_path = "{}"
     assert_eq!(ban_set.elements.len(), 1);
 }
 
+fn fixture_with_regexp(dir: &tempfile::TempDir, regexp: &str) -> (Config, BanLedger) {
+    let sqlite = dir.path().join("crban.db");
+    let cfg = Config::parse(&format!(
+        r#"
+instance_name = "ssh"
+firewall = "nft"
+nft_table = "filter"
+nft_set = "crban_ssh"
+journal_unit = "ssh.service"
+journal_window_secs = 600
+max_occurrence_count = 1
+ban_time_secs = 60
+ban_time_factor = 1.0
+regexp = '{regexp}'
+sqlite_path = "{}"
+"#,
+        sqlite.display()
+    ))
+    .unwrap();
+    let ledger = BanLedger::open(&sqlite, &cfg.instance_name).unwrap();
+    (cfg, ledger)
+}
+
+#[test]
+fn pcre2_lookahead_excludes_user() {
+    let dir = tempfile::tempdir().unwrap();
+    let (cfg, ledger) = fixture_with_regexp(
+        &dir,
+        r"Failed password for (?:invalid user )?(?!user_name)\w+ from (?<ipv4>\d+\.\d+\.\d+\.\d+) port \d+",
+    );
+    let mut ban_set = MockBanSet::new();
+    let mut journal = MockJournal::new(vec![
+        "Failed password for user_name from 192.0.2.80 port 22 ssh2".into(),
+        "Failed password for invalid user user_namex from 192.0.2.81 port 22 ssh2".into(),
+        "Failed password for root from 192.0.2.82 port 22 ssh2".into(),
+        "Failed password for invalid user sha from 192.0.2.83 port 22 ssh2".into(),
+    ]);
+
+    let stats = run_passes(&cfg, &ledger, &mut ban_set, &mut journal, 100).unwrap();
+    assert_eq!(stats.banned, 2);
+    assert!(ledger.get_row(ip("192.0.2.80")).unwrap().is_none());
+    assert!(ledger.get_row(ip("192.0.2.81")).unwrap().is_none());
+    assert!(ledger.get_row(ip("192.0.2.82")).unwrap().is_some());
+    assert!(ledger.get_row(ip("192.0.2.83")).unwrap().is_some());
+}
+
+#[test]
+fn match_error_skips_message_without_failing_run() {
+    let dir = tempfile::tempdir().unwrap();
+    // Catastrophic backtracking on the first MESSAGE hits the PCRE2 match limit.
+    let (cfg, ledger) = fixture_with_regexp(&dir, r"^(a+)+$|from (?<ipv4>\S+)");
+    let mut ban_set = MockBanSet::new();
+    let pathological = format!("{}b", "a".repeat(40));
+    assert!(cfg.regexp.captures(pathological.as_bytes()).is_err());
+    let mut journal = MockJournal::new(vec![pathological, "from 192.0.2.90".into()]);
+
+    let stats = run_passes(&cfg, &ledger, &mut ban_set, &mut journal, 100).unwrap();
+    assert_eq!(stats.banned, 1);
+    assert!(ledger.get_row(ip("192.0.2.90")).unwrap().is_some());
+}
+
+#[test]
+fn non_ascii_message_matches_in_utf_mode() {
+    let dir = tempfile::tempdir().unwrap();
+    let (cfg, ledger) = fixture_with_regexp(&dir, r"пользователь . с (?<ipv4>\S+)");
+    let mut ban_set = MockBanSet::new();
+    let mut journal = MockJournal::new(vec!["пользователь ё с 192.0.2.95".into()]);
+
+    let stats = run_passes(&cfg, &ledger, &mut ban_set, &mut journal, 100).unwrap();
+    assert_eq!(stats.banned, 1);
+}
+
 #[test]
 fn one_message_can_yield_multiple_occurrences() {
     let dir = tempfile::tempdir().unwrap();
