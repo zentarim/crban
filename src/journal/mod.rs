@@ -29,7 +29,7 @@ impl JournalBackend for SystemJournal {
         unit: &str,
         window_secs: u64,
         now: u64,
-    ) -> Result<Vec<String>, JournalError> {
+    ) -> Result<Vec<Vec<u8>>, JournalError> {
         let match_field = unit_match_cstring(unit)?;
         let (start_usec, end_usec) = window_usec_bounds(now, window_secs);
         let journal = journal_open()?;
@@ -82,7 +82,7 @@ impl Journal {
             Ok(usec)
         }
     }
-    fn get_data(&self) -> Result<String, MessageReadFailure> {
+    fn get_data(&self) -> Result<Vec<u8>, MessageReadFailure> {
         let mut data: *const c_void = ptr::null();
         let mut len: usize = 0;
         let rc = unsafe {
@@ -99,7 +99,7 @@ impl Journal {
         }
         let bytes = unsafe { std::slice::from_raw_parts(data.cast::<u8>(), len) };
         if let Some(rest) = message_payload(bytes) {
-            Ok(rest.to_owned())
+            Ok(rest.to_vec())
         } else {
             Err(MessageReadFailure::NoMessageField)
         }
@@ -161,9 +161,11 @@ fn unit_match_cstring(unit: &str) -> Result<CString, JournalError> {
 }
 
 /// Strip the `MESSAGE=` prefix from `sd_journal_get_data` payload.
-fn message_payload(field_data: &[u8]) -> Option<&str> {
-    let rest = field_data.strip_prefix(MESSAGE_PREFIX)?;
-    std::str::from_utf8(rest).ok()
+///
+/// Bytes are kept as-is (no UTF-8 check): the byte-mode Instance regexp also
+/// matches non-UTF-8 MESSAGEs (ADR-0017).
+fn message_payload(field_data: &[u8]) -> Option<&[u8]> {
+    field_data.strip_prefix(MESSAGE_PREFIX)
 }
 
 fn sd_err(op: &str, rc: i32) -> JournalError {
@@ -211,7 +213,7 @@ mod integration {
 
         // Empty is fine; we only require a successful scan.
         for msg in &messages {
-            assert!(!msg.contains('\0'));
+            assert!(!msg.contains(&0));
         }
     }
 }

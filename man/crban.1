@@ -375,7 +375,8 @@ optionally capped by
 .IR ban_time_max_secs .
 .TP
 .I regexp
-PCRE2 pattern (UTF mode, JIT when available) applied to each journal MESSAGE.
+PCRE2 pattern (byte mode, JIT when available) applied to the raw bytes of each
+journal MESSAGE, including non-UTF-8 ones.
 A match error skips the rest of that MESSAGE with a warning.
 Must define the named capture group
 .BR ipv4 .

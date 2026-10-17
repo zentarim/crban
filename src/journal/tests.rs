@@ -30,11 +30,11 @@ fn unit_match_rejects_empty_and_nul() {
 fn message_payload_strips_prefix() {
     assert_eq!(
         message_payload(b"MESSAGE=Failed password for root"),
-        Some("Failed password for root")
+        Some(&b"Failed password for root"[..])
     );
-    assert_eq!(message_payload(b"MESSAGE="), Some(""));
+    assert_eq!(message_payload(b"MESSAGE="), Some(&b""[..]));
     assert_eq!(message_payload(b"PRIORITY=6"), None);
-    assert_eq!(message_payload(b"MESSAGE=\xff"), None);
+    assert_eq!(message_payload(b"MESSAGE=\xff"), Some(&b"\xff"[..]));
 }
 
 #[test]

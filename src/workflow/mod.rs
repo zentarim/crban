@@ -74,14 +74,14 @@ pub(crate) trait BanSetBackend {
     fn list_elements(&mut self) -> Result<HashSet<u32>, BanSetError>;
 }
 
-/// Journal backend: MESSAGE strings in the Journal Window for one unit.
+/// Journal backend: raw MESSAGE bytes in the Journal Window for one unit.
 pub(crate) trait JournalBackend {
     fn messages_in_window(
         &mut self,
         unit: &str,
         window_secs: u64,
         now: u64,
-    ) -> Result<Vec<String>, JournalError>;
+    ) -> Result<Vec<Vec<u8>>, JournalError>;
 }
 
 /// Ban Set backend operation failure.
@@ -229,7 +229,7 @@ fn ban_pass(
     cfg: &Config,
     ledger: &BanLedger,
     ban_set: &mut impl BanSetBackend,
-    messages: Vec<String>,
+    messages: Vec<Vec<u8>>,
     now: u64,
     date_format: &str,
 ) -> Result<u64, WorkflowError> {
@@ -239,7 +239,7 @@ fn ban_pass(
     let mut banned = 0u64;
 
     for message in messages {
-        for caps in cfg.regexp.captures_iter(message.as_bytes()) {
+        for caps in cfg.regexp.captures_iter(&message) {
             // Match errors (e.g. PCRE2 match/depth limit) skip the rest of this MESSAGE.
             let caps = match caps {
                 Ok(caps) => caps,
@@ -674,14 +674,14 @@ sqlite_path = "{sqlite}"
         const NOW: u64 = 1_000_000;
 
         struct StubJournal {
-            messages: Vec<String>,
+            messages: Vec<Vec<u8>>,
         }
 
         impl StubJournal {
             fn for_ip(ip: u32, count: usize) -> Self {
                 let line = format!("from {}", format_ipv4(ip));
                 Self {
-                    messages: vec![line; count],
+                    messages: vec![line.into_bytes(); count],
                 }
             }
         }
@@ -692,7 +692,7 @@ sqlite_path = "{sqlite}"
                 _unit: &str,
                 _window_secs: u64,
                 _now: u64,
-            ) -> Result<Vec<String>, JournalError> {
+            ) -> Result<Vec<Vec<u8>>, JournalError> {
                 Ok(self.messages.clone())
             }
         }
