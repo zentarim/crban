@@ -2,15 +2,15 @@ use super::*;
 use std::fs;
 
 #[test]
-fn lock_path_uses_sqlite_parent() {
+fn lock_path_appends_instance_to_sqlite_path() {
     let p = lock_path(Path::new("/var/lib/crban/ssh.db"), "sshd");
-    assert_eq!(p, PathBuf::from("/var/lib/crban/crban-sshd.lock"));
+    assert_eq!(p, PathBuf::from("/var/lib/crban/ssh.db.sshd.lock"));
 }
 
 #[test]
-fn lock_path_bare_filename_uses_dot() {
+fn lock_path_bare_filename_stays_relative() {
     let p = lock_path(Path::new("crban.db"), "sshd");
-    assert_eq!(p, PathBuf::from("./crban-sshd.lock"));
+    assert_eq!(p, PathBuf::from("crban.db.sshd.lock"));
 }
 
 #[test]
@@ -20,7 +20,7 @@ fn acquire_and_release() {
     let expected = lock_path(&sqlite, "sshd");
     let lock = InstanceLock::acquire(&sqlite, "sshd").unwrap();
     assert!(expected.exists());
-    assert_eq!(expected, dir.path().join("crban-sshd.lock"));
+    assert_eq!(expected, dir.path().join("crban.db.sshd.lock"));
     drop(lock);
     // File may remain; lock is released.
     assert!(expected.exists());
@@ -42,6 +42,16 @@ fn different_instances_do_not_conflict() {
     let _a = InstanceLock::acquire(&sqlite, "sshd").unwrap();
     let _b = InstanceLock::acquire(&sqlite, "nginx").unwrap();
     assert_ne!(lock_path(&sqlite, "sshd"), lock_path(&sqlite, "nginx"));
+}
+
+#[test]
+fn same_instance_name_on_different_ledgers_does_not_conflict() {
+    let dir = tempfile::tempdir().unwrap();
+    let a = dir.path().join("ssh.db");
+    let b = dir.path().join("ssh-daily.db");
+    let _a = InstanceLock::acquire(&a, "ssh").unwrap();
+    let _b = InstanceLock::acquire(&b, "ssh").unwrap();
+    assert_ne!(lock_path(&a, "ssh"), lock_path(&b, "ssh"));
 }
 
 #[test]

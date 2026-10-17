@@ -301,7 +301,7 @@ Let `now` be Unix seconds at process start.
 1. Walk argv left-to-right (ADR-0014): apply `--config` TOML patches (present keys only), Instance long flags, `--command`, and `--ipv4`; reject unknown flags and more than one `--config -`.
 2. Finalize merged configuration for `--command`: command-scoped required checks (§3); validate ranges (`journal_window_secs`, `max_occurrence_count`, and `ban_time_secs` each ≥ 1; `ban_time_factor` ≥ 1.0; if `ban_time_max_secs` is set, it is ≥ 1); `exclude_networks` CIDR entries per §4; Ban Set keys per §4 (opposite-backend keys ignored).
 3. Validate `instance_name` (`^[A-Za-z_][A-Za-z0-9_]*$`, length ≤ 64); for `exec`, compile regexp and ensure named group `ipv4` exists.
-4. Acquire **per-Instance file lock** at `{dir(sqlite_path)}/crban-<instance_name>.lock` (exclusive, non-blocking). If the lock is held or cannot be created → exit non-zero.
+4. Acquire the **Ban Ledger table lock** at `{sqlite_path}.<instance_name>.lock` (exclusive, non-blocking; ADR-0018). If the lock is held or cannot be created → exit non-zero.
 5. Open Ban Ledger; `CREATE TABLE IF NOT EXISTS` / indexes (when the command bootstraps the ledger).
 6. Resolve Ban Set from merged config; fail if missing or invalid (ADR-0001, ADR-0010).
 
@@ -413,3 +413,5 @@ Before crban can Ban effectively, the operator must provide (outside this binary
 | [0013](./adr/0013-ban-duration-exponent.md) | Ban Duration uses pre-Ban `violations_count` as exponent; first Ban equals `ban_time_secs`; no ledger migration |
 | [0014](./adr/0014-positional-config-merge.md) | Positional argv + optional/repeatable `--config`; last-wins merge; per-command required fields; `exclude_networks` replace-then-append; ignore opposite Ban Set keys |
 | [0015](./adr/0015-local-date-format-default.md) | Default `DATE_FORMAT` is local `YYYY-MM-DDThh:mm:ss`; `%s` escape hatch; no zone tag |
+| [0017](./adr/0017-pcre2-regexp-engine.md) | Instance regexp is PCRE2 (`pcre2` crate), byte mode + JIT; match error skips the MESSAGE |
+| [0018](./adr/0018-lock-per-ban-ledger-table.md) | Lock file keyed on Ban Ledger table: `{sqlite_path}.<instance_name>.lock` |

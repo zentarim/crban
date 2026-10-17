@@ -8,7 +8,7 @@ crban does **not** create Ban Sets or drop/reject rules. Before it can Ban, you 
    - **nft:** an `ip` family nftables table and set, plus a chain/rule that drops or rejects traffic matching that set.
    - **ipset:** a plain `hash:ip family inet` Ipset **without** `timeout`, `counters`, or `skbinfo`, plus an iptables (or equivalent) rule matching that set.
 2. A systemd oneshot + timer (or equivalent) that runs `crban --command exec --config …` with enough privilege for the Ban Set backend and journal (often `CAP_NET_ADMIN` / root, and journal read access).
-3. A writable directory for `sqlite_path` and the per-Instance lock file `{dir(sqlite_path)}/crban-<instance_name>.lock`.
+3. A writable directory for `sqlite_path` and the Ban Ledger table lock file `{sqlite_path}.<instance_name>.lock` (ADR-0018).
 
 Choose the realization with required `firewall = "nft"` or `firewall = "ipset"`. For `exec`, nft needs `nft_table` / `nft_set`; ipset needs `ipset`. After merge, keys for the opposite backend are ignored (ADR-0014).
 

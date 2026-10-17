@@ -3,8 +3,6 @@
 # One possible profile when login attempts are spaced about an hour apart;
 # not the common burst case covered by examples/ssh-ipset.toml.
 # Pair with examples/ssh-ipset-half-day.iptables. Adjust paths, set name, and regexp for your host.
-# Do not enable both as Instance ssh on the same host (they share the Ban
-# Ledger lock crban-ssh.lock).
 # Optional persistence: iptables-persistent + ipset-persistent (see README / SPEC §13).
 
 instance_name = "ssh"
