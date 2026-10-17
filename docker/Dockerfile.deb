@@ -28,6 +28,7 @@ RUN apt-get update \
         libclang-dev \
         libmnl-dev \
         libnftnl-dev \
+        libpcre2-dev \
         libsystemd-dev \
         pkg-config \
     && rm -rf /var/lib/apt/lists/*

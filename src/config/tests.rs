@@ -80,13 +80,18 @@ fn shipped_ssh_examples_parse_and_match_failed_password() {
     assert!((ipset_cfg.ban_time_factor - 2.5).abs() < f64::EPSILON);
     assert!((half_day_cfg.ban_time_factor - 2.5).abs() < f64::EPSILON);
     let line = "Failed password for root from 176.53.159.197 port 1758 ssh2";
-    let caps = cfg.regexp.captures(line).expect("Failed password line");
-    assert_eq!(&caps["ipv4"], "176.53.159.197");
+    let caps = cfg
+        .regexp
+        .captures(line.as_bytes())
+        .expect("match")
+        .expect("Failed password line");
+    assert_eq!(&caps["ipv4"], b"176.53.159.197");
     assert!(
             cfg.regexp
                 .captures(
-                    "pam_unix(sshd:auth): authentication failure; logname= uid=0 euid=0 tty=ssh ruser= rhost=45.148.10.157  user=root"
+                    b"pam_unix(sshd:auth): authentication failure; logname= uid=0 euid=0 tty=ssh ruser= rhost=45.148.10.157  user=root"
                 )
+                .expect("match")
                 .is_none(),
             "PAM authentication failure lines must not match"
         );
@@ -199,6 +204,31 @@ fn reject_regexp_without_ipv4_group() {
         Config::parse(&text).unwrap_err(),
         ConfigError::MissingIpv4Group
     ));
+}
+
+#[test]
+fn accept_pcre2_only_regexp_syntax() {
+    for (pattern, line, want) in [
+        (
+            r"(?<=from )(?<ipv4>\d+(?:\.\d+){3}) port",
+            "Failed password for root from 192.0.2.7 port 22",
+            "192.0.2.7",
+        ),
+        (
+            r"for (?!admin)\w+ from (?P<ipv4>\S+)",
+            "Failed password for root from 192.0.2.8 port 22",
+            "192.0.2.8",
+        ),
+    ] {
+        let text = with_field("regexp", &format!("regexp = '{pattern}'"));
+        let cfg = Config::parse(&text).expect(pattern);
+        let caps = cfg
+            .regexp
+            .captures(line.as_bytes())
+            .expect("match")
+            .expect(pattern);
+        assert_eq!(&caps["ipv4"], want.as_bytes());
+    }
 }
 
 #[test]

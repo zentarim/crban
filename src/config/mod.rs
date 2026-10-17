@@ -2,7 +2,7 @@
 
 use std::path::PathBuf;
 
-use regex::Regex;
+use pcre2::bytes::{Regex, RegexBuilder};
 use serde::Deserialize;
 use thiserror::Error;
 
@@ -312,7 +312,7 @@ pub enum ConfigError {
     #[error("ban_time_max_secs must be >= 1 when set, got {0}")]
     BanTimeMaxSecs(u64),
     #[error("invalid regexp: {0}")]
-    Regexp(#[from] regex::Error),
+    Regexp(#[from] pcre2::Error),
     #[error("regexp must define named capture group `ipv4`")]
     MissingIpv4Group,
     #[error("firewall must be \"nft\" or \"ipset\", got {0:?}")]
@@ -424,7 +424,7 @@ impl Config {
             return Err(ConfigError::BanTimeMaxSecs(max));
         }
 
-        let regexp = Regex::new(&regexp_str)?;
+        let regexp = compile_regexp(&regexp_str)?;
         if !has_named_group(&regexp, "ipv4") {
             return Err(ConfigError::MissingIpv4Group);
         }
@@ -497,8 +497,28 @@ fn validate_instance_name(name: &str) -> Result<(), ConfigError> {
     }
 }
 
+/// Compile an Instance regexp as PCRE2 in UTF mode with JIT when available (ADR-0017).
+fn compile_regexp(pattern: &str) -> Result<Regex, ConfigError> {
+    Ok(RegexBuilder::new()
+        .utf(true)
+        .jit_if_available(jit_enabled())
+        .build(pattern)?)
+}
+
+#[cfg(not(test))]
+fn jit_enabled() -> bool {
+    true
+}
+
+/// `make unit-test` sets `CRBAN_TEST_NO_JIT`: Memcheck flags PCRE2 JIT's SIMD
+/// over-reads (symbol-less frames, unsuppressible without hiding all such errors).
+#[cfg(test)]
+fn jit_enabled() -> bool {
+    std::env::var_os("CRBAN_TEST_NO_JIT").is_none()
+}
+
 fn has_named_group(re: &Regex, name: &str) -> bool {
-    re.capture_names().flatten().any(|n| n == name)
+    re.capture_names().iter().flatten().any(|n| n == name)
 }
 
 fn parse_exclude_networks(entries: &[String]) -> Result<Vec<Ipv4Cidr>, ConfigError> {

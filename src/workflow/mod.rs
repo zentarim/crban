@@ -2,7 +2,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use log::info;
+use log::{info, warn};
 use thiserror::Error;
 
 use crate::config::{BanSetInstance, Config};
@@ -239,11 +239,25 @@ fn ban_pass(
     let mut banned = 0u64;
 
     for message in messages {
-        for caps in cfg.regexp.captures_iter(&message) {
+        for caps in cfg.regexp.captures_iter(message.as_bytes()) {
+            // Match errors (e.g. PCRE2 match/depth limit) skip the rest of this MESSAGE.
+            let caps = match caps {
+                Ok(caps) => caps,
+                Err(e) => {
+                    warn!(
+                        "regexp match error: instance={} error={e}",
+                        cfg.instance_name
+                    );
+                    break;
+                }
+            };
             let Some(m) = caps.name("ipv4") else {
                 continue;
             };
-            let Ok(ip) = parse_ipv4(m.as_str()) else {
+            let Ok(s) = std::str::from_utf8(m.as_bytes()) else {
+                continue;
+            };
+            let Ok(ip) = parse_ipv4(s) else {
                 continue;
             };
 

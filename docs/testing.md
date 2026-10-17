@@ -9,7 +9,12 @@ are neither shown nor failing: Valgrind classifies them as "probably ok"
 (common process-lifetime allocations such as Rust std), and including them
 would trip the gate on intentional unfreed memory -- see
 [Valgrind FAQ 5.2](https://valgrind.org/docs/manual/faq.html#faq.deflost).
-Project suppressions live in [`valgrind.supp`](../valgrind.supp). `make all` runs
+Project suppressions live in [`valgrind.supp`](../valgrind.supp).
+`make unit-test` sets `CRBAN_TEST_NO_JIT=1` so Instance regexps compile without
+PCRE2 JIT (test builds only): JIT code reads past the subject end with 16-byte
+SIMD loads and has no symbols, so Memcheck reports `Addr16`/`Cond` errors that
+could only be suppressed by hiding those error kinds process-wide. Plain
+`cargo test` and `make test` run with JIT. `make all` runs
 this gate before the privileged integration suite.
 
 ## Integration tests
