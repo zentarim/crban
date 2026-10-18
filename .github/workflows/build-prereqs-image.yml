@@ -68,7 +68,7 @@ jobs:
           outputs: type=image,name=${{ env.REGISTRY }}/${{ env.IMAGE_NAME_LC }},push-by-digest=true,name-canonical=true,push=true
           build-args: |
             BASE_IMAGE=ubuntu:26.04
-            RUST_VERSION=1.97.1
+            RUST_VERSION=1.99.1
             CARGO_DEB_VERSION=3.7.0
           cache-from: type=gha,scope=prereqs-${{ matrix.arch }}
           cache-to: type=gha,mode=max,scope=prereqs-${{ matrix.arch }}
