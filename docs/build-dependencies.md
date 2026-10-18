@@ -1,6 +1,6 @@
 # Build dependencies
 
-- Rust toolchain `1.97.1` (see [`rust-toolchain.toml`](../rust-toolchain.toml))
+- Rust toolchain `1.99.1` (see [`rust-toolchain.toml`](../rust-toolchain.toml))
 - `libnftnl-dev`, `libmnl-dev` (nftables + IPSET netlink FFI; pkg-config + bindgen)
 - `libsystemd-dev` (journal FFI; pkg-config + bindgen)
 - `libpcre2-dev` (Instance regexp, PCRE2 via the `pcre2` crate; linked dynamically when pkg-config finds `libpcre2-8`, otherwise `pcre2-sys` silently builds a bundled static copy)

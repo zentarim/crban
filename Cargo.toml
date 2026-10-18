@@ -2,7 +2,7 @@
 name = "crban"
 version = "0.2.0"
 edition = "2024"
-rust-version = "1.97.1"
+rust-version = "1.99.1"
 license = "MIT"
 description = "systemd-timer-driven ban runner for Ban Sets (nftables or ipset)"
 authors = ["Konstantin Nigmatullin <rangolit@gmail.com>"]
