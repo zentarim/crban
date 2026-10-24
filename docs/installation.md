@@ -141,6 +141,7 @@ or iptables policy (not after every Ban).
 - [`examples/ssh-ipset-half-day.iptables`](../examples/ssh-ipset-half-day.iptables) — ipset + iptables drop for the half-day Journal Window Instance
 - [`examples/systemd/crban@.service`](../examples/systemd/crban@.service) — oneshot template (`exec`)
 - [`examples/systemd/crban@.timer`](../examples/systemd/crban@.timer) — timer template
+- [`examples/systemd/crban@ssh-ipset-half-day.timer`](../examples/systemd/crban@ssh-ipset-half-day.timer) — concrete hourly Instance Timer for the half-day example (ADR-0016)
 - [`examples/systemd/crban-sync@.service`](../examples/systemd/crban-sync@.service) — optional boot Sync oneshot (restore Elements before the first timer `exec`; add your own `After=` for Ban Set bring-up)
 - [`examples/bash-completion/crban`](../examples/bash-completion/crban) — bash completion for `--command`, `--config`, Instance long flags, and `--ipv4`
 
@@ -206,7 +207,8 @@ The package installs `/usr/bin/crban`, `man crban`, systemd templates, bash comp
 # adjust /etc/crban/ssh.toml; create Ban Set + drop rule
 #   nft: examples/ssh.nft   |   ipset: examples/ssh-ipset.toml + examples/ssh.iptables
 # half-day ipset alternative (hourly pauses between attempts): /etc/crban/ssh-ipset-half-day.toml + examples/ssh-ipset-half-day.iptables
-#   then enable crban@ssh-ipset-half-day.timer / crban-sync@ssh-ipset-half-day.service instead
+#   then enable crban@ssh-ipset-half-day.timer (hourly, shipped by the package, ADR-0016) /
+#   crban-sync@ssh-ipset-half-day.service instead
 # optional: drop-in After= for Ban Set bring-up (nftables.service, ipset, …)
 sudo systemctl enable --now crban@ssh.timer
 sudo systemctl enable --now crban-sync@ssh.service
@@ -223,6 +225,7 @@ sudo install -m644 examples/ssh-nft.toml /etc/crban/ssh.toml
 sudo install -m644 examples/ssh-ipset-half-day.toml /etc/crban/ssh-ipset-half-day.toml
 sudo install -m644 examples/systemd/crban@.service /usr/lib/systemd/system/
 sudo install -m644 examples/systemd/crban@.timer /usr/lib/systemd/system/
+sudo install -m644 examples/systemd/crban@ssh-ipset-half-day.timer /usr/lib/systemd/system/
 sudo install -m644 examples/systemd/crban-sync@.service /usr/lib/systemd/system/
 sudo install -m644 examples/bash-completion/crban \
   /usr/share/bash-completion/completions/crban

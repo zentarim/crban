@@ -3,6 +3,9 @@
 # One possible profile when login attempts are spaced about an hour apart;
 # not the common burst case covered by examples/ssh-ipset.toml.
 # Pair with examples/ssh-ipset-half-day.iptables. Adjust paths, set name, and regexp for your host.
+# Enable crban@ssh-ipset-half-day.timer (hourly exec, ADR-0016), not the 1-minute
+# crban@.timer template; the .deb ships it. It has its own sqlite_path, so it can
+# run alongside the other packaged Instance (separate Ban Ledger lock, ADR-0018).
 # Optional persistence: iptables-persistent + ipset-persistent (see README / SPEC §13).
 
 instance_name = "ssh"

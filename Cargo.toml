@@ -38,9 +38,11 @@ assets = [
     ["examples/ssh-ipset-half-day.toml", "etc/crban/ssh-ipset-half-day.toml", "644"],
     ["examples/systemd/crban@.service", "usr/share/doc/crban/examples/systemd/", "644"],
     ["examples/systemd/crban@.timer", "usr/share/doc/crban/examples/systemd/", "644"],
+    ["examples/systemd/crban@ssh-ipset-half-day.timer", "usr/share/doc/crban/examples/systemd/", "644"],
     ["examples/systemd/crban-sync@.service", "usr/share/doc/crban/examples/systemd/", "644"],
     ["examples/systemd/crban@.service", "lib/systemd/system/", "644"],
     ["examples/systemd/crban@.timer", "lib/systemd/system/", "644"],
+    ["examples/systemd/crban@ssh-ipset-half-day.timer", "lib/systemd/system/", "644"],
     ["examples/systemd/crban-sync@.service", "lib/systemd/system/", "644"],
     [
         "examples/bash-completion/crban",

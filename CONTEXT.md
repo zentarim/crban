@@ -56,6 +56,10 @@ _Avoid_: IPv6 (out of scope), string form as the stored identity, named group `i
 An IPv4 CIDR prefix whose host addresses must never be Banned for this Instance.
 _Avoid_: ignoreip, whitelist, allowlist
 
+**Instance Timer**:
+The systemd timer unit that triggers an Instance's `exec` run: either the shared `crban@.timer` template (every minute) or a concrete per-Instance file with its own cadence (e.g. `crban@ssh-ipset-half-day.timer`, hourly). Named by the config file stem (`/etc/crban/<stem>.toml`), not by `instance_name`.
+_Avoid_: cron job, scheduler
+
 **Journal Window**:
 The lookback interval ending at run start (`now - journal_window_secs` .. `now`) over which journal MESSAGE lines for the Instance’s unit are scanned. `journal_window_secs` is at least 1. Counters are in-memory per run only; there is no persistent journal cursor.
 _Avoid_: findtime (as the public name), cursor, checkpoint

@@ -1,0 +1,17 @@
+[Unit]
+# Concrete Instance Timer (ADR-0016): hourly exec for the half-day Journal
+# Window example. systemd prefers this file over crban@.timer when %i is
+# ssh-ipset-half-day. Do not add OnUnitActiveSec via a drop-in on the
+# template for this instance — extra OnUnitActiveSec values accumulate.
+Description=Hourly crban run for Instance %i
+Requires=crban@%i.service
+
+[Timer]
+OnBootSec=1min
+OnUnitActiveSec=1h
+AccuracySec=10s
+Persistent=true
+Unit=crban@%i.service
+
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,3 @@
+# Concrete timer file for non-default cadence
+
+An Instance that needs a cadence other than the 1-minute `crban@.timer` template (e.g. `ssh-ipset-half-day`, hourly) gets its own concrete `crban@<name>.timer` file, shipped in the .deb. systemd prefers it over the template for that `%i`. A drop-in on the template cannot lower the cadence: extra `OnUnitActiveSec` values accumulate instead of replacing the template's, and a reset (`OnUnitActiveSec=` then the new value) would have to be repeated per Instance. Rejected: drop-in with reset on the template, a second template (`crban-hourly@.timer`) whose `Unit=` would need per-Instance overrides anyway. The package still enables nothing; the operator runs `systemctl enable --now`.
