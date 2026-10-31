@@ -1,0 +1,17 @@
+[Unit]
+# Concrete Instance Timer (ADR-0016): exec every 30 minutes for the one-hour
+# Journal Window example. systemd prefers this file over crban@.timer when %i is
+# ssh-ipset-hour. Do not add OnUnitActiveSec via a drop-in on the
+# template for this instance — extra OnUnitActiveSec values accumulate.
+Description=crban run every 30 minutes for Instance %i
+Requires=crban@%i.service
+
+[Timer]
+OnBootSec=1min
+OnUnitActiveSec=30min
+AccuracySec=10s
+Persistent=true
+Unit=crban@%i.service
+
+[Install]
+WantedBy=timers.target
