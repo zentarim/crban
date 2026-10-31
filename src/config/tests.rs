@@ -73,12 +73,30 @@ fn shipped_ssh_examples_parse_and_match_failed_password() {
     let nft = include_str!("../../examples/ssh-nft.toml");
     let ipset = include_str!("../../examples/ssh-ipset.toml");
     let half_day = include_str!("../../examples/ssh-ipset-half-day.toml");
+    let hour = include_str!("../../examples/ssh-ipset-hour.toml");
     let cfg = Config::parse(nft).expect("ssh-nft.toml");
     let ipset_cfg = Config::parse(ipset).expect("ssh-ipset.toml");
     let half_day_cfg = Config::parse(half_day).expect("ssh-ipset-half-day.toml");
+    let hour_cfg = Config::parse(hour).expect("ssh-ipset-hour.toml");
     assert!((cfg.ban_time_factor - 2.5).abs() < f64::EPSILON);
     assert!((ipset_cfg.ban_time_factor - 2.5).abs() < f64::EPSILON);
     assert!((half_day_cfg.ban_time_factor - 2.5).abs() < f64::EPSILON);
+    assert!((hour_cfg.ban_time_factor - 2.5).abs() < f64::EPSILON);
+    assert_eq!(hour_cfg.journal_window_secs, 3600);
+    assert_eq!(hour_cfg.max_occurrence_count, 1);
+    assert_eq!(hour_cfg.ban_time_secs, 86400);
+    assert_eq!(hour_cfg.ban_time_max_secs, Some(604800));
+    assert_eq!(
+        hour_cfg.sqlite_path,
+        PathBuf::from("/var/lib/crban/ssh-hour.db")
+    );
+    assert_eq!(
+        hour_cfg.ban_set,
+        BanSetTarget::Ipset {
+            name: "crban_ssh_hour".into(),
+        }
+    );
+    assert!(hour_cfg.exclude_networks.is_empty());
     let line = "Failed password for root from 176.53.159.197 port 1758 ssh2";
     let caps = cfg
         .regexp
@@ -86,6 +104,12 @@ fn shipped_ssh_examples_parse_and_match_failed_password() {
         .expect("match")
         .expect("Failed password line");
     assert_eq!(&caps["ipv4"], b"176.53.159.197");
+    let hour_caps = hour_cfg
+        .regexp
+        .captures(line.as_bytes())
+        .expect("match")
+        .expect("Failed password line");
+    assert_eq!(&hour_caps["ipv4"], b"176.53.159.197");
     assert!(
             cfg.regexp
                 .captures(

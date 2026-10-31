@@ -57,7 +57,7 @@ An IPv4 CIDR prefix whose host addresses must never be Banned for this Instance.
 _Avoid_: ignoreip, whitelist, allowlist
 
 **Instance Timer**:
-The systemd timer unit that triggers an Instance's `exec` run: either the shared `crban@.timer` template (every minute) or a concrete per-Instance file with its own cadence (e.g. `crban@ssh-ipset-half-day.timer`, hourly). Named by the config file stem (`/etc/crban/<stem>.toml`), not by `instance_name`.
+The systemd timer unit that triggers an Instance's `exec` run: either the shared `crban@.timer` template (every minute) or a concrete per-Instance file with its own cadence (e.g. `crban@ssh-ipset-half-day.timer`, hourly, or `crban@ssh-ipset-hour.timer`, every 30 minutes). Named by the config file stem (`/etc/crban/<stem>.toml`), not by `instance_name`.
 _Avoid_: cron job, scheduler
 
 **Journal Window**:

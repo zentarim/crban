@@ -1,0 +1,26 @@
+# Example Instance config for ssh via Ipset with a one-hour Journal Window
+# and a one-day first Ban (SPEC §4, ADR-0010).
+# One failed password inside the last hour is enough to Ban. The paired timer
+# runs every 30 minutes, so the same line can be seen twice; an address whose
+# Ban Clock is still in the future is left unchanged.
+# Pair with examples/ssh-ipset-hour.iptables. Adjust paths, set name, and regexp for your host.
+# Enable crban@ssh-ipset-hour.timer (every 30 minutes, ADR-0016), not the 1-minute
+# crban@.timer template; the .deb ships it. It has its own sqlite_path, so it can
+# run alongside the other packaged Instances (separate Ban Ledger lock, ADR-0018).
+# Optional persistence: iptables-persistent + ipset-persistent (see README / SPEC §13).
+# A negative lookahead in the regexp can spare one login; see the
+# pcre2_lookahead_excludes_user test.
+
+instance_name = "ssh"
+firewall = "ipset"
+ipset = "crban_ssh_hour"
+journal_unit = "ssh.service"
+journal_window_secs = 3600
+max_occurrence_count = 1
+ban_time_secs = 86400
+ban_time_factor = 2.5
+ban_time_max_secs = 604800
+regexp = 'Failed password for .* from (?<ipv4>\d+\.\d+\.\d+\.\d+) port \d+'
+sqlite_path = "/var/lib/crban/ssh-hour.db"
+# Optional Excluded Networks (Ban-only; Sync/exec do not Unban list changes — ADR-0012):
+# exclude_networks = ["10.0.0.0/8", "192.0.2.0/24"]
