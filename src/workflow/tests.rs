@@ -1,5 +1,5 @@
 use super::*;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use crate::ipv4::format_ipv4;
 
@@ -867,4 +867,218 @@ fn restore_info_line_includes_instance_and_ipv4() {
         restore_info_line("ssh", ip("192.0.2.5")),
         "instance=ssh restore ipv4=192.0.2.5"
     );
+}
+
+// Kernel `perf_event_attr` flag word on little-endian: bit 0 disabled,
+// bit 5 exclude_kernel, bit 6 exclude_hv. Size is PERF_ATTR_SIZE_VER0.
+const PERF_ATTR_SIZE_VER0: u32 = 64;
+const PERF_FLAG_DISABLED: u64 = 1 << 0;
+const PERF_FLAG_EXCLUDE_KERNEL: u64 = 1 << 5;
+const PERF_FLAG_EXCLUDE_HV: u64 = 1 << 6;
+const PERF_IOC_ENABLE: libc::Ioctl = libc::_IO(b'$' as u32, 0);
+const PERF_IOC_DISABLE: libc::Ioctl = libc::_IO(b'$' as u32, 1);
+const PERF_IOC_RESET: libc::Ioctl = libc::_IO(b'$' as u32, 3);
+
+#[repr(C)]
+struct PerfEventAttr {
+    type_: u32,
+    size: u32,
+    config: u64,
+    sample_period: u64,
+    sample_type: u64,
+    read_format: u64,
+    flags: u64,
+    wakeup: u32,
+    bp_type: u32,
+    bp_addr: u64,
+}
+
+const _: () = assert!(std::mem::size_of::<PerfEventAttr>() == PERF_ATTR_SIZE_VER0 as usize);
+
+struct UserCycleCounter {
+    fd: libc::c_int,
+}
+
+impl UserCycleCounter {
+    fn open() -> Self {
+        let mut attr = PerfEventAttr {
+            type_: 0, // PERF_TYPE_HARDWARE
+            size: PERF_ATTR_SIZE_VER0,
+            config: 0, // PERF_COUNT_HW_CPU_CYCLES
+            sample_period: 0,
+            sample_type: 0,
+            read_format: 0,
+            flags: PERF_FLAG_DISABLED | PERF_FLAG_EXCLUDE_KERNEL | PERF_FLAG_EXCLUDE_HV,
+            wakeup: 0,
+            bp_type: 0,
+            bp_addr: 0,
+        };
+        let rc = unsafe {
+            libc::syscall(
+                libc::SYS_perf_event_open,
+                &mut attr as *mut PerfEventAttr,
+                0 as libc::pid_t,
+                -1 as libc::c_int,
+                -1 as libc::c_int,
+                0 as libc::c_ulong,
+            )
+        };
+        if rc < 0 {
+            panic!("perf_event_open: {}", std::io::Error::last_os_error());
+        }
+        let fd = libc::c_int::try_from(rc).expect("perf fd fits in c_int");
+        Self { fd }
+    }
+
+    /// Reset and enable around `f` only. The caller builds the ledger outside.
+    fn time<R>(&self, f: impl FnOnce() -> R) -> (u64, R) {
+        self.ioctl(PERF_IOC_RESET);
+        self.ioctl(PERF_IOC_ENABLE);
+        let disarm = DisableOnDrop(self);
+        let result = f();
+        drop(disarm);
+        (self.read_count(), result)
+    }
+
+    fn ioctl(&self, request: libc::Ioctl) {
+        let rc = unsafe { libc::ioctl(self.fd, request) };
+        assert_eq!(rc, 0, "{}", std::io::Error::last_os_error());
+    }
+
+    fn read_count(&self) -> u64 {
+        let mut count = 0u64;
+        let n = unsafe {
+            libc::read(
+                self.fd,
+                &mut count as *mut u64 as *mut libc::c_void,
+                std::mem::size_of::<u64>(),
+            )
+        };
+        assert_eq!(
+            n,
+            std::mem::size_of::<u64>() as libc::ssize_t,
+            "{}",
+            std::io::Error::last_os_error()
+        );
+        count
+    }
+}
+
+impl Drop for UserCycleCounter {
+    fn drop(&mut self) {
+        unsafe {
+            libc::close(self.fd);
+        }
+    }
+}
+
+struct DisableOnDrop<'a>(&'a UserCycleCounter);
+
+impl Drop for DisableOnDrop<'_> {
+    fn drop(&mut self) {
+        self.0.ioctl(PERF_IOC_DISABLE);
+    }
+}
+
+struct PreparedPass {
+    ledger: BanLedger,
+    ban_set: MockBanSet,
+    journal: MockJournal,
+}
+
+fn cycle_message(addr: u32) -> Vec<u8> {
+    format!("from {}", format_ipv4(addr)).into_bytes()
+}
+
+/// 4084 addresses appear once (under the threshold). Four addresses appear
+/// three times, so each pass bans those four.
+fn cycle_messages() -> Vec<Vec<u8>> {
+    const ONCE: u32 = 4084;
+    const BAN_BASE: u32 = 0x0A00_0001;
+    const BAN_ADDRS: u32 = 4;
+    let once_base = BAN_BASE + BAN_ADDRS;
+    let mut messages = Vec::with_capacity((ONCE + BAN_ADDRS * 3) as usize);
+    for n in 0..ONCE {
+        messages.push(cycle_message(once_base + n));
+    }
+    for _ in 0..3 {
+        for n in 0..BAN_ADDRS {
+            messages.push(cycle_message(BAN_BASE + n));
+        }
+    }
+    messages
+}
+
+fn cycle_config(dir: &tempfile::TempDir) -> Config {
+    let sqlite = dir.path().join("unused.db");
+    let toml = format!(
+        r#"
+instance_name = "ssh"
+firewall = "nft"
+nft_table = "filter"
+nft_set = "crban_ssh"
+journal_unit = "ssh.service"
+journal_window_secs = 600
+max_occurrence_count = 3
+ban_time_secs = 3600
+ban_time_factor = 2.5
+ban_time_max_secs = 86400
+regexp = 'from (?<ipv4>\d+\.\d+\.\d+\.\d+)'
+sqlite_path = "{}"
+"#,
+        sqlite.display()
+    );
+    let cfg = Config::parse(&toml).unwrap();
+    assert_eq!(cfg.max_occurrence_count, 3);
+    cfg
+}
+
+fn prepare_pass(dir: &Path, seq: &mut u32, instance: &str, messages: &[Vec<u8>]) -> PreparedPass {
+    let n = *seq;
+    *seq += 1;
+    let ledger = BanLedger::open(&dir.join(format!("pass-{n}.db")), instance).unwrap();
+    PreparedPass {
+        ledger,
+        ban_set: MockBanSet::new(),
+        journal: MockJournal::from_bytes(messages.to_vec()),
+    }
+}
+
+fn run_prepared(cfg: &Config, pass: &mut PreparedPass) -> WorkflowStats {
+    const NOW: u64 = 1_700_000_000;
+    run_passes(cfg, &pass.ledger, &mut pass.ban_set, &mut pass.journal, NOW).unwrap()
+}
+
+#[ignore]
+#[test]
+fn exec_pass_user_cycles() {
+    assert!(
+        std::env::var_os("CRBAN_TEST_NO_JIT").is_none(),
+        "CRBAN_TEST_NO_JIT disables PCRE2 JIT; leave it unset"
+    );
+    let dir = tempfile::tempdir().unwrap();
+    let cfg = cycle_config(&dir);
+    let messages = cycle_messages();
+    let counter = UserCycleCounter::open();
+    let mut seq = 0u32;
+
+    for _ in 0..3 {
+        let mut pass = prepare_pass(dir.path(), &mut seq, &cfg.instance_name, &messages);
+        let stats = run_prepared(&cfg, &mut pass);
+        assert_eq!(stats.banned, 4);
+    }
+
+    let mut samples = Vec::with_capacity(11);
+    for _ in 0..11 {
+        let mut pass = prepare_pass(dir.path(), &mut seq, &cfg.instance_name, &messages);
+        let (cycles, stats) = counter.time(|| run_prepared(&cfg, &mut pass));
+        assert_eq!(stats.banned, 4);
+        samples.push(cycles);
+    }
+
+    samples.sort_unstable();
+    let min = samples[0];
+    let median = samples[samples.len() / 2];
+    let max = samples[samples.len() - 1];
+    println!("exec_pass_user_cycles min={min} median={median} max={max}");
 }
