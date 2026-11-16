@@ -54,3 +54,14 @@ Tests must run single-threaded (`RUST_TEST_THREADS=1` via `.cargo/config.toml`,
 or `--test-threads 1`). Do not raise that above 1: Ban Ledger log-capture tests
 use a process-global logger without locks and can race under parallel harness
 threads.
+
+## Release cycle count
+
+`exec_pass_user_cycles` is an ignored unit test, so `make unit-test` and CI
+do not run it. It prints user-mode CPU cycles for one synthetic exec pass
+built with the release profile. `cargo test` without `--release` uses the
+test profile and does not apply `[profile.release]`.
+
+`make cycles` runs that test. It unsets `CRBAN_TEST_NO_JIT` so the regexp
+uses PCRE2 JIT, and pins the process to one CPU when `taskset` is available.
+The test prints `min`, `median`, and `max` over 11 timed passes.

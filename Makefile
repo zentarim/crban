@@ -65,3 +65,15 @@ lint:
 
 format:
 	cargo fmt
+
+# User-mode cycles for one synthetic exec pass (release profile).
+# Not part of `all`: unit-test and CI skip ignored tests.
+# Unsets CRBAN_TEST_NO_JIT so PCRE2 JIT stays on. Pins to one CPU when taskset exists.
+cycles:
+	@if command -v taskset >/dev/null 2>&1; then \
+		env -u CRBAN_TEST_NO_JIT taskset -c 0 \
+			cargo test --release --lib exec_pass_user_cycles -- --ignored --nocapture; \
+	else \
+		env -u CRBAN_TEST_NO_JIT \
+			cargo test --release --lib exec_pass_user_cycles -- --ignored --nocapture; \
+	fi
