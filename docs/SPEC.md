@@ -90,10 +90,10 @@ Every Instance TOML key (§4) has a CLI flag of the same name: `--instance_name`
 
 | `--command` | Required after merge |
 |-------------|----------------------|
-| `exec` | Full Instance (§4 fields for timer path); `ban_time_max_secs` and `exclude_networks` optional (`exclude_networks` defaults to `[]`) |
-| `sync`, `active` | `instance_name`, Ban Set (`firewall` + backend keys), `sqlite_path` |
+| `exec` | Full Instance (§4 fields for timer path); `ban_time_max_secs`, `exclude_networks`, and `instance_name` optional (`exclude_networks` defaults to `[]`; `instance_name` defaults to `crban`) |
+| `sync`, `active` | Ban Set (`firewall` + backend keys), `sqlite_path` (`instance_name` defaults to `crban`) |
 | `unban` | Same as `sync` / `active`, plus `--ipv4` |
-| `history` | `instance_name`, `sqlite_path` only |
+| `history` | `sqlite_path` only (`instance_name` defaults to `crban`) |
 
 Extra merged keys for leaner commands are allowed and ignored (e.g. `journal_unit` on `history`).
 
@@ -113,7 +113,7 @@ One merged Instance configuration = one Instance. Values may come from `--config
 
 | Field | Type | Required for `exec` | Description |
 |-------|------|---------------------|-------------|
-| `instance_name` | string | yes | Instance identity; also Ban Ledger table name. Must match `^[A-Za-z_][A-Za-z0-9_]*$` and be at most 64 characters. |
+| `instance_name` | string | no | Instance identity; also Ban Ledger table name. Default `crban`. Must match `^[A-Za-z_][A-Za-z0-9_]*$` and be at most 64 characters. |
 | `firewall` | string | yes | Ban Set realization: `"nft"` or `"ipset"`. |
 | `nft_table` | string | when `firewall = "nft"` | nftables table name (`ip` family is hardcoded). |
 | `nft_set` | string | when `firewall = "nft"` | nftables set name within that table. |
@@ -128,7 +128,7 @@ One merged Instance configuration = one Instance. Values may come from `--config
 | `sqlite_path` | string | yes | Path to Ban Ledger database file |
 | `exclude_networks` | string array | no | Excluded Networks: IPv4 CIDR strings (`a.b.c.d/n`, `n` in `0..=32`). Bare host without `/` rejected; non-zero host bits → load error. Missing or `[]` = none. Overlaps allowed. IPv6 rejected. Ban-only gate (ADR-0012). |
 
-For `sync`, `active`, and `unban`, only `instance_name`, Ban Set fields, and `sqlite_path` are required after merge (§3). For `history`, only `instance_name` and `sqlite_path`.
+For `sync`, `active`, and `unban`, only Ban Set fields and `sqlite_path` are required after merge (§3). For `history`, only `sqlite_path`. Omitted `instance_name` defaults to `crban` (ADR-0020).
 
 ### Ban Set keys after merge (ADR-0010, ADR-0014)
 
@@ -152,7 +152,6 @@ For `sync`, `active`, and `unban`, only `instance_name`, Ban Set fields, and `sq
 ### Example (nft)
 
 ```toml
-instance_name = "ssh"
 firewall = "nft"
 nft_table = "filter"
 nft_set = "crban_ssh"
@@ -169,7 +168,6 @@ sqlite_path = "/var/lib/crban/ssh.db"
 ### Example (ipset)
 
 ```toml
-instance_name = "ssh"
 firewall = "ipset"
 ipset = "crban_ssh"
 journal_unit = "ssh.service"
@@ -417,3 +415,4 @@ Before crban can Ban effectively, the operator must provide (outside this binary
 | [0017](./adr/0017-pcre2-regexp-engine.md) | Instance regexp is PCRE2 (`pcre2` crate), byte mode + JIT; match error skips the MESSAGE |
 | [0018](./adr/0018-lock-per-ban-ledger-table.md) | Lock file keyed on Ban Ledger table: `{sqlite_path}.<instance_name>.lock` |
 | [0019](./adr/0019-exec-restores-missing-elements.md) | `exec` re-adds missing Elements for currently banned rows by diff; Ledger unchanged |
+| [0020](./adr/0020-default-instance-name.md) | `instance_name` defaults to `crban` when omitted |

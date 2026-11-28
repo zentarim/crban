@@ -6,12 +6,12 @@
 
 Required fields after merge depend on `--command` (ADR-0014):
 
-| Command          | Required                                                                                           |
-|------------------|----------------------------------------------------------------------------------------------------|
-| `exec`           | Full Instance; `ban_time_max_secs` / `exclude_networks` optional (`exclude_networks` default `[]`) |
-| `sync`, `active` | `instance_name`, Ban Set, `sqlite_path`                                                            |
-| `unban`          | Above plus `--ipv4`                                                                                |
-| `history`        | `instance_name`, `sqlite_path` only                                                                |
+| Command          | Required                                                                                                                                                         |
+|------------------|------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `exec`           | Full Instance; `ban_time_max_secs`, `exclude_networks`, and `instance_name` optional (`exclude_networks` default `[]`; `instance_name` default `crban`)          |
+| `sync`, `active` | Ban Set, `sqlite_path` (`instance_name` default `crban`)                                                                                                         |
+| `unban`          | Above plus `--ipv4`                                                                                                                                              |
+| `history`        | `sqlite_path` only (`instance_name` default `crban`)                                                                                                             |
 
 `--exclude_networks` is repeatable: first flag after a TOML list starts a new list; further flags append.
 

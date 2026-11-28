@@ -1,0 +1,3 @@
+# Default instance_name is crban
+
+`instance_name` is optional for every command and defaults to `crban` when no `--config` patch and no `--instance_name` flag sets it. An explicit value is still validated (`^[A-Za-z_][A-Za-z0-9_]*$`, length ≤ 64), so an empty or illegal name is rejected; only an absent key receives the default. The default is applied after the full argv/TOML merge (ADR-0014), so any later patch or flag that sets the key still wins. Configs that omit the key and share a `sqlite_path` also share one Ban Ledger table and its lock (`{sqlite_path}.crban.lock`, ADR-0018); set `instance_name` explicitly when several Instances share a database file. ADR-0014's required-field lists no longer include `instance_name`.

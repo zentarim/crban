@@ -2,7 +2,6 @@
 # Pair with examples/ssh.iptables. Adjust paths, set name, and regexp for your host.
 # Optional persistence: iptables-persistent + ipset-persistent (see README / SPEC §13).
 
-instance_name = "ssh"
 firewall = "ipset"
 ipset = "crban_ssh"
 journal_unit = "ssh.service"
