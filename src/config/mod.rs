@@ -12,6 +12,9 @@ use crate::ipv4::{Ipv4Cidr, ParseIpv4CidrError};
 /// Maximum length of `instance_name` (SPEC §4).
 const INSTANCE_NAME_MAX_LEN: usize = 64;
 
+/// Default `instance_name` when no source sets it (SPEC §4).
+const DEFAULT_INSTANCE_NAME: &str = "crban";
+
 /// Validated Ban Set identity from config (ADR-0010).
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum BanSetTarget {
@@ -257,7 +260,7 @@ impl OptionBag {
         let instance_name = self
             .instance_name
             .clone()
-            .ok_or(ConfigError::MissingKey("instance_name"))?;
+            .unwrap_or_else(|| DEFAULT_INSTANCE_NAME.to_owned());
         validate_instance_name(&instance_name)?;
         let sqlite_path = self
             .sqlite_path
@@ -373,7 +376,7 @@ impl Config {
     fn from_raw(raw: RawConfig) -> Result<Self, ConfigError> {
         let instance_name = raw
             .instance_name
-            .ok_or(ConfigError::MissingKey("instance_name"))?;
+            .unwrap_or_else(|| DEFAULT_INSTANCE_NAME.to_owned());
         let firewall = raw.firewall.ok_or(ConfigError::MissingKey("firewall"))?;
         let journal_unit = raw
             .journal_unit

@@ -2,7 +2,6 @@
 # Pair with examples/ssh.nft. Adjust paths, set names, and regexp for your host.
 # journal_unit matches modern distros (OpenSSH as ssh.service).
 
-instance_name = "ssh"
 firewall = "nft"
 nft_table = "filter"
 nft_set = "crban_ssh"

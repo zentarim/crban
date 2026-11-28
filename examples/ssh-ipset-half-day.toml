@@ -8,7 +8,6 @@
 # run alongside the other packaged Instance (separate Ban Ledger lock, ADR-0018).
 # Optional persistence: iptables-persistent + ipset-persistent (see README / SPEC §13).
 
-instance_name = "ssh"
 firewall = "ipset"
 ipset = "crban_ssh_half_day"
 journal_unit = "ssh.service"

@@ -78,6 +78,10 @@ fn shipped_ssh_examples_parse_and_match_failed_password() {
     let ipset_cfg = Config::parse(ipset).expect("ssh-ipset.toml");
     let half_day_cfg = Config::parse(half_day).expect("ssh-ipset-half-day.toml");
     let hour_cfg = Config::parse(hour).expect("ssh-ipset-hour.toml");
+    assert_eq!(cfg.instance_name, "crban");
+    assert_eq!(ipset_cfg.instance_name, "crban");
+    assert_eq!(half_day_cfg.instance_name, "crban");
+    assert_eq!(hour_cfg.instance_name, "crban");
     assert!((cfg.ban_time_factor - 2.5).abs() < f64::EPSILON);
     assert!((ipset_cfg.ban_time_factor - 2.5).abs() < f64::EPSILON);
     assert!((half_day_cfg.ban_time_factor - 2.5).abs() < f64::EPSILON);
@@ -629,12 +633,53 @@ fn finalize_ignores_stale_ipset_key_when_firewall_nft() {
 #[test]
 fn finalize_missing_required_key_is_named() {
     let mut bag = lean_ban_set_bag();
-    bag.instance_name = None;
-    let err = bag.finalize(crate::Command::History).unwrap_err();
-    assert!(matches!(err, ConfigError::MissingKey("instance_name")));
-
-    let mut bag = lean_ban_set_bag();
     bag.firewall = None;
     let err = bag.finalize(crate::Command::Unban).unwrap_err();
     assert!(matches!(err, ConfigError::MissingKey("firewall")));
+}
+
+fn toml_without_instance_name() -> String {
+    valid_toml().replace("instance_name = \"ssh\"\n", "")
+}
+
+#[test]
+fn omitted_instance_name_defaults_to_crban() {
+    let mut history = OptionBag::default();
+    history.set_sqlite_path("/var/lib/crban/ssh.db".into());
+    match history.finalize(crate::Command::History).unwrap() {
+        ValidatedConfig::Ledger(ledger) => assert_eq!(ledger.instance_name, "crban"),
+        other => panic!("expected Ledger, got {other:?}"),
+    }
+
+    let mut sync = lean_ban_set_bag();
+    sync.instance_name = None;
+    match sync.finalize(crate::Command::Sync).unwrap() {
+        ValidatedConfig::BanSet(inst) => assert_eq!(inst.instance_name, "crban"),
+        other => panic!("expected BanSet, got {other:?}"),
+    }
+
+    let mut exec = OptionBag::default();
+    exec.apply_toml_text(&toml_without_instance_name()).unwrap();
+    match exec.finalize(crate::Command::Exec).unwrap() {
+        ValidatedConfig::Exec(cfg) => assert_eq!(cfg.instance_name, "crban"),
+        other => panic!("expected Exec, got {other:?}"),
+    }
+}
+
+#[test]
+fn parse_omitted_instance_name_defaults_to_crban() {
+    let cfg = Config::parse(&toml_without_instance_name()).unwrap();
+    assert_eq!(cfg.instance_name, "crban");
+}
+
+#[test]
+fn reject_explicit_empty_instance_name() {
+    let text = valid_toml().replace("instance_name = \"ssh\"", "instance_name = \"\"");
+    let err = Config::parse(&text).unwrap_err();
+    assert!(matches!(err, ConfigError::InstanceName { .. }));
+
+    let mut bag = lean_ban_set_bag();
+    bag.set_instance_name(String::new());
+    let err = bag.finalize(crate::Command::History).unwrap_err();
+    assert!(matches!(err, ConfigError::InstanceName { .. }));
 }

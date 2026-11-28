@@ -119,6 +119,8 @@ Omitted when all required fields are supplied via other flags.
 .TP
 .BI \-\-instance_name " NAME"
 Instance identity and Ban Ledger table name.
+Default:
+.BR crban .
 .TP
 .BI \-\-firewall " BACKEND"
 Ban Set backend:
@@ -197,18 +199,18 @@ requires a full Instance;
 .B active
 , and
 .B unban
-require
-.IR instance_name ,
-Ban Set fields, and
+require Ban Set fields and
 .IR sqlite_path
 .RB ( unban
 also requires
 .BR \-\-ipv4 );
 .B history
 requires only
-.IR instance_name
-and
 .IR sqlite_path .
+Omitted
+.I instance_name
+defaults to
+.BR crban .
 Extra keys are ignored.
 .SH COMMANDS
 .TP
@@ -310,6 +312,8 @@ require
 .TP
 .I instance_name
 Instance identity and Ban Ledger SQLite table name.
+Default:
+.BR crban .
 Must match
 .B ^[A\-Za\-z_][A\-Za\-z0\-9_]*$
 and be at most 64 characters.

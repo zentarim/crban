@@ -178,7 +178,7 @@ pub fn help_text() -> &'static str {
         "  --command <NAME>           Command to run (required)\n",
         "  --config <PATH>            TOML patch (optional, repeatable; `-` reads stdin once)\n",
         "  --ipv4 <ADDR>              IPv4 to unban (required with --command unban)\n",
-        "  --instance_name <NAME>     Instance name\n",
+        "  --instance_name <NAME>     Instance name (default: crban)\n",
         "  --firewall <nft|ipset>     Ban Set backend\n",
         "  --nft_table <TABLE>        nftables table (firewall=nft)\n",
         "  --nft_set <SET>            nftables set (firewall=nft)\n",
