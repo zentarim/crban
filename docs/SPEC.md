@@ -58,8 +58,7 @@ Default log filter when `RUST_LOG` is unset: **`info`** (via `env_logger`), so B
 crban --command <exec|sync|active|history|unban>
       [--config <path.toml>]...
       [--instance_name <name>]
-      [--firewall <nft|ipset>]
-      [--nft_table <name>] [--nft_set <name>] [--ipset <name>]
+      [--ban_set <nft:table,set|ipset:name>]
       [--journal_unit <unit>] [--journal_window_secs <n>]
       [--max_occurrence_count <n>]
       [--ban_time_secs <n>] [--ban_time_factor <f>] [--ban_time_max_secs <n>]
@@ -84,14 +83,14 @@ Flags may appear in any order; **merge order is left-to-right argv** (ADR-0014).
 
 ### Instance flags (long only; no short forms)
 
-Every Instance TOML key (§4) has a CLI flag of the same name: `--instance_name`, `--firewall`, `--nft_table`, `--nft_set`, `--ipset`, `--journal_unit`, `--journal_window_secs`, `--max_occurrence_count`, `--ban_time_secs`, `--ban_time_factor`, `--ban_time_max_secs`, `--regexp`, `--sqlite_path`, `--exclude_networks`. `--exclude_networks` is repeatable (see §4). Unknown flags are rejected.
+Every Instance TOML key (§4) has a CLI flag of the same name: `--instance_name`, `--ban_set`, `--journal_unit`, `--journal_window_secs`, `--max_occurrence_count`, `--ban_time_secs`, `--ban_time_factor`, `--ban_time_max_secs`, `--regexp`, `--sqlite_path`, `--exclude_networks`. `--exclude_networks` is repeatable (see §4). Unknown flags are rejected.
 
 ### Required fields after merge
 
 | `--command` | Required after merge |
 |-------------|----------------------|
 | `exec` | Full Instance (§4 fields for timer path); `ban_time_max_secs`, `exclude_networks`, and `instance_name` optional (`exclude_networks` defaults to `[]`; `instance_name` defaults to `crban`) |
-| `sync`, `active` | Ban Set (`firewall` + backend keys), `sqlite_path` (`instance_name` defaults to `crban`) |
+| `sync`, `active` | Ban Set (`ban_set`), `sqlite_path` (`instance_name` defaults to `crban`) |
 | `unban` | Same as `sync` / `active`, plus `--ipv4` |
 | `history` | `sqlite_path` only (`instance_name` defaults to `crban`) |
 
@@ -114,10 +113,7 @@ One merged Instance configuration = one Instance. Values may come from `--config
 | Field | Type | Required for `exec` | Description |
 |-------|------|---------------------|-------------|
 | `instance_name` | string | no | Instance identity; also Ban Ledger table name. Default `crban`. Must match `^[A-Za-z_][A-Za-z0-9_]*$` and be at most 64 characters. |
-| `firewall` | string | yes | Ban Set realization: `"nft"` or `"ipset"`. |
-| `nft_table` | string | when `firewall = "nft"` | nftables table name (`ip` family is hardcoded). |
-| `nft_set` | string | when `firewall = "nft"` | nftables set name within that table. |
-| `ipset` | string | when `firewall = "ipset"` | Ipset Ban Set name. |
+| `ban_set` | string | yes | Ban Set address: `nft:<table>,<set>` or `ipset:<name>`. |
 | `journal_unit` | string | yes | systemd unit name to filter journal entries |
 | `journal_window_secs` | u64 | yes | Journal Window lookback length in seconds; must be ≥ 1 |
 | `max_occurrence_count` | u64 | yes | Ban when in-window Occurrence count `>=` this value; must be ≥ 1 |
@@ -130,12 +126,12 @@ One merged Instance configuration = one Instance. Values may come from `--config
 
 For `sync`, `active`, and `unban`, only Ban Set fields and `sqlite_path` are required after merge (§3). For `history`, only `sqlite_path`. Omitted `instance_name` defaults to `crban` (ADR-0020).
 
-### Ban Set keys after merge (ADR-0010, ADR-0014)
+### `ban_set` after merge (ADR-0010, ADR-0014)
 
-- `firewall` is required when a Ban Set is needed: `"nft"` or `"ipset"` (no default; missing key is an error for those commands).
-- `firewall = "nft"`: require non-empty `nft_table` and `nft_set`.
-- `firewall = "ipset"`: require non-empty `ipset`.
-- Build Ban Set identity from the **final** merged `firewall`. Keys for the opposite backend are **ignored** (no mutual-exclusion error on leftovers from patches or lean TOML).
+- `ban_set` is required when a Ban Set is needed (no default; missing key is an error for those commands).
+- `nft:<table>,<set>`: prefix is exactly `nft:`; the rest contains exactly one comma; table and set are both non-empty. The nftables family is always `ip`.
+- `ipset:<name>`: prefix is exactly `ipset:`; the name is the rest of the value, non-empty, and may contain commas.
+- No whitespace trimming. A later source replaces the whole value.
 
 ### `exclude_networks` merge (ADR-0014)
 
@@ -152,9 +148,7 @@ For `sync`, `active`, and `unban`, only Ban Set fields and `sqlite_path` are req
 ### Example (nft)
 
 ```toml
-firewall = "nft"
-nft_table = "filter"
-nft_set = "crban_ssh"
+ban_set = "nft:filter,crban_ssh"
 journal_unit = "ssh.service"
 journal_window_secs = 600
 max_occurrence_count = 5
@@ -168,8 +162,7 @@ sqlite_path = "/var/lib/crban/ssh.db"
 ### Example (ipset)
 
 ```toml
-firewall = "ipset"
-ipset = "crban_ssh"
+ban_set = "ipset:crban_ssh"
 journal_unit = "ssh.service"
 journal_window_secs = 600
 max_occurrence_count = 5
@@ -233,17 +226,17 @@ CREATE INDEX IF NOT EXISTS "idx_<instance_name>_ban_clock"
 
 Both backends are always compiled and linked (ADR-0010). Workflow talks only to a shared Ban Set trait: `resolve`, `add_element`, `delete_element`, `list_elements`. Ban Set identity is held in the backend constructed from config (not passed on each call).
 
-### 7.1 Nft Set (`firewall = "nft"`)
+### 7.1 Nft Set (`ban_set = "nft:<table>,<set>"`)
 
 - Access via **libnftnl** (FFI).
 - Family: **`ip`** (hardcoded).
-- Target: set `nft_table` / `nft_set`.
+- Target: the table and set named in `ban_set`.
 - Set must already exist; if missing → fail non-zero (ADR-0001).
 
-### 7.2 Ipset (`firewall = "ipset"`)
+### 7.2 Ipset (`ban_set = "ipset:<name>"`)
 
 - Access via **libmnl** + **IPSET netlink** (FFI), mirroring the nft stack’s access model (in-memory LIST dump; no temp files / print path).
-- Target: named set `ipset`.
+- Target: the Ipset named in `ban_set`.
 - At `resolve`: set must exist; type must be `hash:ip`; family must be `inet`; **timeout, counters, and skbinfo must not be enabled**. Otherwise fail non-zero with a clear error.
 - crban does not create or destroy Ipsets.
 
@@ -406,11 +399,11 @@ Before crban can Ban effectively, the operator must provide (outside this binary
 | [0007](./adr/0007-sync-only-element-repair.md) | Element repair is Sync-only; `exec` stays journal Ban/Unban (superseded by 0019) |
 | [0008](./adr/0008-command-sync.md) | `--command sync`; example `crban-sync@.service` |
 | [0009](./adr/0009-deb-remove-drops-ban-ledger.md) | Deb remove drops Ban Ledger under `/var/lib/crban` |
-| [0010](./adr/0010-dual-ban-set-backends.md) | Dual Ban Set backends (nft + ipset); one trait; always linked; explicit `firewall` |
+| [0010](./adr/0010-dual-ban-set-backends.md) | Dual Ban Set backends (nft + ipset); one trait; always linked; explicit `ban_set` |
 | [0011](./adr/0011-command-unban.md) | `--command unban` with required `--ipv4`; idempotent manual Unban |
 | [0012](./adr/0012-exclude-networks.md) | `exclude_networks` Ban-only gate; Sync/`exec` do not Unban for mid-life list changes |
 | [0013](./adr/0013-ban-duration-exponent.md) | Ban Duration uses pre-Ban `violations_count` as exponent; first Ban equals `ban_time_secs`; no ledger migration |
-| [0014](./adr/0014-positional-config-merge.md) | Positional argv + optional/repeatable `--config`; last-wins merge; per-command required fields; `exclude_networks` replace-then-append; ignore opposite Ban Set keys |
+| [0014](./adr/0014-positional-config-merge.md) | Positional argv + optional/repeatable `--config`; last-wins merge; per-command required fields; `ban_set` replaced as a whole; `exclude_networks` replace-then-append |
 | [0015](./adr/0015-local-date-format-default.md) | Default `DATE_FORMAT` is local `YYYY-MM-DDThh:mm:ss`; `%s` escape hatch; no zone tag |
 | [0017](./adr/0017-pcre2-regexp-engine.md) | Instance regexp is PCRE2 (`pcre2` crate), byte mode + JIT; match error skips the MESSAGE |
 | [0018](./adr/0018-lock-per-ban-ledger-table.md) | Lock file keyed on Ban Ledger table: `{sqlite_path}.<instance_name>.lock` |

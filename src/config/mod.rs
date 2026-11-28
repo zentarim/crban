@@ -86,10 +86,7 @@ pub struct Config {
 #[derive(Debug, Default, Deserialize)]
 pub(crate) struct RawConfig {
     instance_name: Option<String>,
-    firewall: Option<String>,
-    nft_table: Option<String>,
-    nft_set: Option<String>,
-    ipset: Option<String>,
+    ban_set: Option<String>,
     journal_unit: Option<String>,
     journal_window_secs: Option<u64>,
     max_occurrence_count: Option<u64>,
@@ -105,10 +102,7 @@ pub(crate) struct RawConfig {
 #[derive(Default, Debug, Clone)]
 pub struct OptionBag {
     pub instance_name: Option<String>,
-    pub firewall: Option<String>,
-    pub nft_table: Option<String>,
-    pub nft_set: Option<String>,
-    pub ipset: Option<String>,
+    pub ban_set: Option<String>,
     pub journal_unit: Option<String>,
     pub journal_window_secs: Option<u64>,
     pub max_occurrence_count: Option<u64>,
@@ -139,17 +133,8 @@ impl OptionBag {
         if let Some(v) = raw.instance_name {
             self.instance_name = Some(v);
         }
-        if let Some(v) = raw.firewall {
-            self.firewall = Some(v);
-        }
-        if let Some(v) = raw.nft_table {
-            self.nft_table = Some(v);
-        }
-        if let Some(v) = raw.nft_set {
-            self.nft_set = Some(v);
-        }
-        if let Some(v) = raw.ipset {
-            self.ipset = Some(v);
+        if let Some(v) = raw.ban_set {
+            self.ban_set = Some(v);
         }
         if let Some(v) = raw.journal_unit {
             self.journal_unit = Some(v);
@@ -185,20 +170,8 @@ impl OptionBag {
         self.instance_name = Some(v);
     }
 
-    pub(crate) fn set_firewall(&mut self, v: String) {
-        self.firewall = Some(v);
-    }
-
-    pub(crate) fn set_nft_table(&mut self, v: String) {
-        self.nft_table = Some(v);
-    }
-
-    pub(crate) fn set_nft_set(&mut self, v: String) {
-        self.nft_set = Some(v);
-    }
-
-    pub(crate) fn set_ipset(&mut self, v: String) {
-        self.ipset = Some(v);
+    pub(crate) fn set_ban_set(&mut self, v: String) {
+        self.ban_set = Some(v);
     }
 
     pub(crate) fn set_journal_unit(&mut self, v: String) {
@@ -277,16 +250,11 @@ impl OptionBag {
 
     fn finalize_ban_set(&self) -> Result<BanSetInstance, ConfigError> {
         let ledger = self.finalize_ledger()?;
-        let firewall = self
-            .firewall
+        let spec = self
+            .ban_set
             .as_deref()
-            .ok_or(ConfigError::MissingKey("firewall"))?;
-        let ban_set = ban_set_from_raw(
-            firewall,
-            self.nft_table.as_deref(),
-            self.nft_set.as_deref(),
-            self.ipset.as_deref(),
-        )?;
+            .ok_or(ConfigError::MissingKey("ban_set"))?;
+        let ban_set = BanSetTarget::parse(spec)?;
         Ok(BanSetInstance {
             instance_name: ledger.instance_name,
             sqlite_path: ledger.sqlite_path,
@@ -318,18 +286,8 @@ pub enum ConfigError {
     Regexp(#[from] pcre2::Error),
     #[error("regexp must define named capture group `ipv4`")]
     MissingIpv4Group,
-    #[error("firewall must be \"nft\" or \"ipset\", got {0:?}")]
-    InvalidFirewall(String),
-    #[error("firewall = \"nft\" requires non-empty nft_table and nft_set")]
-    MissingNftKeys,
-    #[error("firewall = \"ipset\" requires non-empty ipset")]
-    MissingIpsetKey,
-    #[error("nft_table must not be empty")]
-    EmptyNftTable,
-    #[error("nft_set must not be empty")]
-    EmptyNftSet,
-    #[error("ipset must not be empty")]
-    EmptyIpset,
+    #[error("ban_set must be \"nft:<table>,<set>\" or \"ipset:<name>\", got {0:?}")]
+    InvalidBanSet(String),
     #[error("journal_unit must not be empty")]
     EmptyJournalUnit,
     #[error("sqlite_path must not be empty")]
@@ -356,10 +314,7 @@ impl Config {
     fn from_option_bag(bag: &OptionBag) -> Result<Self, ConfigError> {
         let raw = RawConfig {
             instance_name: bag.instance_name.clone(),
-            firewall: bag.firewall.clone(),
-            nft_table: bag.nft_table.clone(),
-            nft_set: bag.nft_set.clone(),
-            ipset: bag.ipset.clone(),
+            ban_set: bag.ban_set.clone(),
             journal_unit: bag.journal_unit.clone(),
             journal_window_secs: bag.journal_window_secs,
             max_occurrence_count: bag.max_occurrence_count,
@@ -377,7 +332,7 @@ impl Config {
         let instance_name = raw
             .instance_name
             .unwrap_or_else(|| DEFAULT_INSTANCE_NAME.to_owned());
-        let firewall = raw.firewall.ok_or(ConfigError::MissingKey("firewall"))?;
+        let ban_set_spec = raw.ban_set.ok_or(ConfigError::MissingKey("ban_set"))?;
         let journal_unit = raw
             .journal_unit
             .ok_or(ConfigError::MissingKey("journal_unit"))?;
@@ -432,12 +387,7 @@ impl Config {
             return Err(ConfigError::MissingIpv4Group);
         }
 
-        let ban_set = ban_set_from_raw(
-            &firewall,
-            raw.nft_table.as_deref(),
-            raw.nft_set.as_deref(),
-            raw.ipset.as_deref(),
-        )?;
+        let ban_set = BanSetTarget::parse(&ban_set_spec)?;
         let exclude_networks = parse_exclude_networks(&exclude_networks)?;
 
         Ok(Self {
@@ -456,31 +406,31 @@ impl Config {
     }
 }
 
-/// Build Ban Set from final `firewall`; opposite-backend keys are ignored (ADR-0014).
-fn ban_set_from_raw(
-    firewall: &str,
-    nft_table: Option<&str>,
-    nft_set: Option<&str>,
-    ipset: Option<&str>,
-) -> Result<BanSetTarget, ConfigError> {
-    match firewall {
-        "nft" => match (nft_table, nft_set) {
-            (None, _) | (_, None) => Err(ConfigError::MissingNftKeys),
-            (Some(""), _) => Err(ConfigError::EmptyNftTable),
-            (_, Some("")) => Err(ConfigError::EmptyNftSet),
-            (Some(table), Some(set)) => Ok(BanSetTarget::Nft {
+impl BanSetTarget {
+    /// Parse `nft:<table>,<set>` or `ipset:<name>` (ADR-0010). No trimming.
+    pub(crate) fn parse(value: &str) -> Result<Self, ConfigError> {
+        let invalid = || ConfigError::InvalidBanSet(value.to_owned());
+        if let Some(rest) = value.strip_prefix("nft:") {
+            let Some((table, set)) = rest.split_once(',') else {
+                return Err(invalid());
+            };
+            if table.is_empty() || set.is_empty() || set.contains(',') {
+                return Err(invalid());
+            }
+            Ok(Self::Nft {
                 table: table.to_owned(),
                 set: set.to_owned(),
-            }),
-        },
-        "ipset" => match ipset {
-            None => Err(ConfigError::MissingIpsetKey),
-            Some("") => Err(ConfigError::EmptyIpset),
-            Some(name) => Ok(BanSetTarget::Ipset {
+            })
+        } else if let Some(name) = value.strip_prefix("ipset:") {
+            if name.is_empty() {
+                return Err(invalid());
+            }
+            Ok(Self::Ipset {
                 name: name.to_owned(),
-            }),
-        },
-        other => Err(ConfigError::InvalidFirewall(other.to_owned())),
+            })
+        } else {
+            Err(invalid())
+        }
     }
 }
 

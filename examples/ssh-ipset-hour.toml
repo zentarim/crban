@@ -11,8 +11,7 @@
 # A negative lookahead in the regexp can spare one login; see the
 # pcre2_lookahead_excludes_user test.
 
-firewall = "ipset"
-ipset = "crban_ssh_hour"
+ban_set = "ipset:crban_ssh_hour"
 journal_unit = "ssh.service"
 journal_window_secs = 3600
 max_occurrence_count = 1

@@ -125,10 +125,7 @@ where
                 }
             }
             "instance_name" => bag.set_instance_name(value),
-            "firewall" => bag.set_firewall(value),
-            "nft_table" => bag.set_nft_table(value),
-            "nft_set" => bag.set_nft_set(value),
-            "ipset" => bag.set_ipset(value),
+            "ban_set" => bag.set_ban_set(value),
             "journal_unit" => bag.set_journal_unit(value),
             "journal_window_secs" => {
                 bag.set_journal_window_secs(parse_u64(name, &value)?);
@@ -179,10 +176,7 @@ pub fn help_text() -> &'static str {
         "  --config <PATH>            TOML patch (optional, repeatable; `-` reads stdin once)\n",
         "  --ipv4 <ADDR>              IPv4 to unban (required with --command unban)\n",
         "  --instance_name <NAME>     Instance name (default: crban)\n",
-        "  --firewall <nft|ipset>     Ban Set backend\n",
-        "  --nft_table <TABLE>        nftables table (firewall=nft)\n",
-        "  --nft_set <SET>            nftables set (firewall=nft)\n",
-        "  --ipset <NAME>             ipset name (firewall=ipset)\n",
+        "  --ban_set <SPEC>           Ban Set: nft:<table>,<set> or ipset:<name>\n",
         "  --journal_unit <UNIT>      systemd journal unit\n",
         "  --journal_window_secs <N>  Journal lookback window\n",
         "  --max_occurrence_count <N> Occurrences before ban\n",
@@ -209,10 +203,7 @@ fn is_known_flag(name: &str) -> bool {
             | "ipv4"
             | "config"
             | "instance_name"
-            | "firewall"
-            | "nft_table"
-            | "nft_set"
-            | "ipset"
+            | "ban_set"
             | "journal_unit"
             | "journal_window_secs"
             | "max_occurrence_count"

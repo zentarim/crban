@@ -2,7 +2,7 @@
 
 ## CLI and configuration merge
 
-`--command` is required. Instance settings come from optional, repeatable `--config` TOML patches and/or long flags named after each TOML key (`--instance_name`, `--firewall`, `--nft_table`, …). Merge is **left-to-right argv**: each `--config` applies present keys only; later values win; flags before a patch lose to the file, flags after win. At most one `--config -` (stdin) per run. TOML format is unchanged.
+`--command` is required. Instance settings come from optional, repeatable `--config` TOML patches and/or long flags named after each TOML key (`--instance_name`, `--ban_set`, …). Merge is **left-to-right argv**: each `--config` applies present keys only; later values win; flags before a patch lose to the file, flags after win. At most one `--config -` (stdin) per run. TOML format is unchanged.
 
 Required fields after merge depend on `--command` (ADR-0014):
 

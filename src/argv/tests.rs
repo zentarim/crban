@@ -3,9 +3,7 @@ use super::*;
 fn valid_toml_body() -> String {
     r#"
 instance_name = "ssh"
-firewall = "nft"
-nft_table = "filter"
-nft_set = "crban_ssh"
+ban_set = "nft:filter,crban_ssh"
 journal_unit = "ssh.service"
 journal_window_secs = 600
 max_occurrence_count = 5
@@ -52,7 +50,7 @@ fn flag_after_config_overrides_toml_key() {
         "cli_override",
     ]);
     assert_eq!(parsed.bag.instance_name.as_deref(), Some("cli_override"));
-    assert_eq!(parsed.bag.firewall.as_deref(), Some("nft"));
+    assert_eq!(parsed.bag.ban_set.as_deref(), Some("nft:filter,crban_ssh"));
 }
 
 #[test]
@@ -107,6 +105,16 @@ fn unknown_flag_errors() {
         OsString::from("--command"),
         OsString::from("exec"),
         OsString::from("--not-a-flag"),
+    ])
+    .unwrap_err();
+    assert!(matches!(err, ArgvError::UnknownFlag(_)));
+
+    let err = parse_args([
+        OsString::from("crban"),
+        OsString::from("--command"),
+        OsString::from("exec"),
+        OsString::from("--firewall"),
+        OsString::from("nft"),
     ])
     .unwrap_err();
     assert!(matches!(err, ArgvError::UnknownFlag(_)));
@@ -224,12 +232,8 @@ fn parse_and_finalize_lean_unban_succeeds() {
         "unban",
         "--instance_name",
         "ssh",
-        "--firewall",
-        "nft",
-        "--nft_table",
-        "filter",
-        "--nft_set",
-        "crban_ssh",
+        "--ban_set",
+        "nft:filter,crban_ssh",
         "--sqlite_path",
         "/var/lib/crban/ssh.db",
         "--ipv4",
@@ -296,25 +300,47 @@ fn parse_and_finalize_partial_second_config_overrides_one_key() {
 }
 
 #[test]
-fn parse_and_finalize_stale_opposite_ban_set_keys_ignored() {
+fn later_ban_set_flag_replaces_config() {
     let dir = tempfile::tempdir().unwrap();
-    let mut body = valid_toml_body();
-    body.push_str("ipset = \"stale_ipset\"\n");
-    let path = write_config(dir.path(), "with_stale_ipset.toml", &body);
+    let path = write_config(dir.path(), "base.toml", &valid_toml_body());
 
-    let (_, validated) = parse_and_finalize(&["--command", "sync", "--config", &path]);
+    let (_, validated) = parse_and_finalize(&[
+        "--command",
+        "sync",
+        "--config",
+        &path,
+        "--ban_set",
+        "ipset:crban_ssh",
+    ]);
     match validated {
         crate::config::ValidatedConfig::BanSet(inst) => {
             assert_eq!(
                 inst.ban_set,
-                crate::config::BanSetTarget::Nft {
-                    table: "filter".into(),
-                    set: "crban_ssh".into(),
+                crate::config::BanSetTarget::Ipset {
+                    name: "crban_ssh".into(),
                 }
             );
         }
         other => panic!("expected BanSet, got {other:?}"),
     }
+}
+
+#[test]
+fn history_ignores_malformed_ban_set() {
+    let (_, validated) = parse_and_finalize(&[
+        "--command",
+        "history",
+        "--instance_name",
+        "ssh",
+        "--sqlite_path",
+        "/var/lib/crban/ssh.db",
+        "--ban_set",
+        "nft",
+    ]);
+    assert!(matches!(
+        validated,
+        crate::config::ValidatedConfig::Ledger(_)
+    ));
 }
 
 #[test]
@@ -325,10 +351,7 @@ fn help_text_lists_important_flags() {
         "--config",
         "--ipv4",
         "--instance_name",
-        "--firewall",
-        "--nft_table",
-        "--nft_set",
-        "--ipset",
+        "--ban_set",
         "--journal_unit",
         "--journal_window_secs",
         "--sqlite_path",

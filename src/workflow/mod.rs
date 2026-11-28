@@ -400,9 +400,7 @@ mod integration {
             let toml = format!(
                 r#"
 instance_name = "{instance}"
-firewall = "nft"
-nft_table = "{table}"
-nft_set = "{set}"
+ban_set = "nft:{table},{set}"
 journal_unit = "systemd-journald.service"
 journal_window_secs = 60
 max_occurrence_count = 1
@@ -528,9 +526,7 @@ sqlite_path = "{sqlite}"
         let toml = format!(
             r#"
 instance_name = "{instance}"
-firewall = "nft"
-nft_table = "crban_missing_table_zzz"
-nft_set = "crban_missing_set_zzz"
+ban_set = "nft:crban_missing_table_zzz,crban_missing_set_zzz"
 journal_unit = "systemd-journald.service"
 journal_window_secs = 60
 max_occurrence_count = 1
@@ -571,9 +567,7 @@ sqlite_path = "{sqlite}"
             let toml = format!(
                 r#"
 instance_name = "{instance}"
-firewall = "nft"
-nft_table = "{table}"
-nft_set = "{set}"
+ban_set = "nft:{table},{set}"
 journal_unit = "systemd-journald.service"
 journal_window_secs = 60
 max_occurrence_count = 1
@@ -746,9 +740,7 @@ sqlite_path = "{sqlite}"
                 let toml = format!(
                     r#"
 instance_name = "crban_exclude_it"
-firewall = "nft"
-nft_table = "{table}"
-nft_set = "{set}"
+ban_set = "nft:{table},{set}"
 journal_unit = "systemd-journald.service"
 journal_window_secs = 600
 max_occurrence_count = 2

@@ -2,8 +2,7 @@
 # Pair with examples/ssh.iptables. Adjust paths, set name, and regexp for your host.
 # Optional persistence: iptables-persistent + ipset-persistent (see README / SPEC §13).
 
-firewall = "ipset"
-ipset = "crban_ssh"
+ban_set = "ipset:crban_ssh"
 journal_unit = "ssh.service"
 journal_window_secs = 600
 max_occurrence_count = 5

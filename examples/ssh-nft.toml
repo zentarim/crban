@@ -2,9 +2,7 @@
 # Pair with examples/ssh.nft. Adjust paths, set names, and regexp for your host.
 # journal_unit matches modern distros (OpenSSH as ssh.service).
 
-firewall = "nft"
-nft_table = "filter"
-nft_set = "crban_ssh"
+ban_set = "nft:filter,crban_ssh"
 journal_unit = "ssh.service"
 journal_window_secs = 600
 max_occurrence_count = 5

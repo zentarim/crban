@@ -34,8 +34,8 @@ impl NftTables {
     /// Build a backend for `table` / `set`. Call [`BanSetBackend::resolve`] before Element ops.
     pub(crate) fn new(table: &str, set: &str) -> Result<Self, BanSetError> {
         let table =
-            CString::new(table).map_err(|_| BanSetError("nft_table contains NUL".into()))?;
-        let set = CString::new(set).map_err(|_| BanSetError("nft_set contains NUL".into()))?;
+            CString::new(table).map_err(|_| BanSetError("nft table contains NUL".into()))?;
+        let set = CString::new(set).map_err(|_| BanSetError("nft set contains NUL".into()))?;
         Ok(Self {
             table,
             set,
