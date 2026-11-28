@@ -31,10 +31,23 @@ jobs:
             pkg-config \
             valgrind
 
+      # rustup from https://sh.rustup.rs (static.rust-lang.org). The channel
+      # is rust-toolchain.toml; clippy is required by `make lint`.
       - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@1.100.1
-        with:
-          components: clippy
+        run: |
+          set -euo pipefail
+          if ! command -v rustup >/dev/null 2>&1; then
+            curl --proto '=https' --tlsv1.2 --retry 10 --retry-connrefused -fsSL https://sh.rustup.rs \
+              | sh -s -- -y --default-toolchain none --profile minimal --no-modify-path
+            echo "${HOME}/.cargo/bin" >> "${GITHUB_PATH}"
+            export PATH="${HOME}/.cargo/bin:${PATH}"
+          fi
+          channel="$(sed -n 's/^channel *= *"\([^"]*\)".*/\1/p' rust-toolchain.toml)"
+          if [[ -z "${channel}" ]]; then
+            echo "channel is missing from rust-toolchain.toml" >&2
+            exit 1
+          fi
+          rustup toolchain install "${channel}" --profile minimal --component clippy --no-self-update
 
       - name: Lint
         run: make lint
