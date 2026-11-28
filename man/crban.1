@@ -62,9 +62,9 @@ enforces bans by adding or removing IPv4 Elements in an
 Ban Set.
 .PP
 The Ban Set is either an nftables set
-.RB ( firewall=nft )
+.RB ( ban_set=nft:TABLE,SET )
 or an Ipset
-.RB ( firewall=ipset ).
+.RB ( ban_set=ipset:NAME ).
 crban talks to both backends over netlink
 (libnftnl/libmnl for nftables; IPSET netlink via libmnl for Ipset).
 It never shells out to
@@ -122,27 +122,17 @@ Instance identity and Ban Ledger table name.
 Default:
 .BR crban .
 .TP
-.BI \-\-firewall " BACKEND"
-Ban Set backend:
-.B nft
-or
-.BR ipset .
-.TP
-.BI \-\-nft_table " NAME"
-nftables table name
-.RB ( ip
-family; required when
-.BR firewall=nft ).
-.TP
-.BI \-\-nft_set " NAME"
-nftables set name
-(required when
-.BR firewall=nft ).
-.TP
-.BI \-\-ipset " NAME"
-Ipset name
-(required when
-.BR firewall=ipset ).
+.BI \-\-ban_set " SPEC"
+Ban Set address.
+.B nft:TABLE,SET
+names an nftables table and set in the
+.B ip
+family, or
+.B ipset:NAME
+names an Ipset.
+A later
+.B \-\-ban_set
+replaces the whole address.
 .TP
 .BI \-\-journal_unit " UNIT"
 systemd unit for journal filtering.
@@ -293,20 +283,17 @@ TOML patches, Instance long flags, or both
 (merge order is argv left-to-right).
 A standalone TOML file may still list every field
 (timer / systemd path).
-Exactly one Ban Set backend is selected by final
-.IR firewall ;
-keys for the opposite backend are ignored after merge
+The Ban Set is the final
+.I ban_set
+value, replaced as a whole by a later source
 (ADR-0014):
-.IP \(bu 2
-.BR firewall=nft :
-require
-.I nft_table
-and
-.IR nft_set .
-.IP \(bu 2
-.BR firewall=ipset :
-require
-.IR ipset .
+.B nft:TABLE,SET
+or
+.BR ipset:NAME .
+Both parts of an nft address are required and non-empty, and the set name
+must not contain a comma.
+An Ipset name may contain commas.
+Whitespace is not trimmed.
 .PP
 .SS Common fields
 .TP
@@ -318,28 +305,18 @@ Must match
 .B ^[A\-Za\-z_][A\-Za\-z0\-9_]*$
 and be at most 64 characters.
 .TP
-.I firewall
-Required.
-Ban Set realization:
-.B nft
+.I ban_set
+Required when a Ban Set is needed
+.RB ( exec ,
+.BR sync ,
+.BR active ,
+.BR unban ).
+.B nft:TABLE,SET
 or
-.BR ipset .
-.TP
-.IR nft_table " / " nft_set
-Required when
-.BR firewall=nft .
-nftables table and set names in the
-.B ip
-family
-(family is fixed; not configurable).
-Must be omitted when
-.BR firewall=ipset .
-.TP
-.I ipset
-Required when
-.BR firewall=ipset .
-Name of an existing Ipset.
-At
+.BR ipset:NAME .
+For
+.BR ipset:NAME ,
+at
 .B resolve
 the set must be
 .B hash:ip
@@ -350,8 +327,6 @@ and must not enable
 .BR counters ,
 or
 .BR skbinfo .
-Must be omitted when
-.BR firewall=nft .
 .TP
 .I exclude_networks
 Optional list of IPv4 CIDR prefixes never Banned when Occurrences reach the threshold.

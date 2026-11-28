@@ -5,10 +5,7 @@
 
 _crban_instance_flags=(
 	--instance_name
-	--firewall
-	--nft_table
-	--nft_set
-	--ipset
+	--ban_set
 	--journal_unit
 	--journal_window_secs
 	--max_occurrence_count
@@ -58,8 +55,9 @@ _crban() {
 		COMPREPLY+=($(compgen -d -- "${cur}"))
 		return
 		;;
-	--firewall)
-		COMPREPLY=($(compgen -W "nft ipset" -- "${cur}"))
+	--ban_set)
+		COMPREPLY=($(compgen -W "nft: ipset:" -- "${cur}"))
+		compopt -o nospace
 		return
 		;;
 	esac

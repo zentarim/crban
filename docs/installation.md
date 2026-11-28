@@ -10,7 +10,7 @@ crban does **not** create Ban Sets or drop/reject rules. Before it can Ban, you 
 2. A systemd oneshot + timer (or equivalent) that runs `crban --command exec --config …` with enough privilege for the Ban Set backend and journal (often `CAP_NET_ADMIN` / root, and journal read access).
 3. A writable directory for `sqlite_path` and the Ban Ledger table lock file `{sqlite_path}.<instance_name>.lock` (ADR-0018).
 
-Choose the realization with required `firewall = "nft"` or `firewall = "ipset"`. For `exec`, nft needs `nft_table` / `nft_set`; ipset needs `ipset`. After merge, keys for the opposite backend are ignored (ADR-0014).
+Name the Ban Set with required `ban_set = "nft:<table>,<set>"` or `ban_set = "ipset:<name>"`. A later source replaces the whole value (ADR-0014).
 
 Optional `exclude_networks` lists IPv4 CIDR prefixes (Excluded Networks) whose addresses are never Banned when Occurrences reach the threshold. Addresses already banned stay banned if you add them to the list later — timer `exec` and `sync` only Unban on expiry; use `--command unban` to clear manually (ADR-0012).
 
@@ -73,7 +73,7 @@ operator-owned set shape or nft policy (not after every Ban).
 
 ## Example ipset / iptables objects
 
-- [`examples/ssh-ipset.toml`](../examples/ssh-ipset.toml) — Instance config with `firewall = "ipset"`
+- [`examples/ssh-ipset.toml`](../examples/ssh-ipset.toml) — Instance config with `ban_set = "ipset:crban_ssh"`
 - [`examples/ssh.iptables`](../examples/ssh.iptables) — create `crban_ssh` + INPUT drop match
 - [`examples/ssh-ipset-half-day.toml`](../examples/ssh-ipset-half-day.toml) — Ipset Instance for hourly pauses between login attempts (half-day Journal Window, one-day first Ban)
 - [`examples/ssh-ipset-half-day.iptables`](../examples/ssh-ipset-half-day.iptables) — create `crban_ssh_half_day` + INPUT drop match

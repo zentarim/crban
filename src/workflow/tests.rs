@@ -121,9 +121,7 @@ fn fixture_with_exclude(
     let toml = format!(
         r#"
 instance_name = "ssh"
-firewall = "nft"
-nft_table = "filter"
-nft_set = "crban_ssh"
+ban_set = "nft:filter,crban_ssh"
 journal_unit = "ssh.service"
 journal_window_secs = 600
 max_occurrence_count = {max_occurrence_count}
@@ -342,9 +340,7 @@ fn invalid_ipv4_capture_is_skipped() {
     let cfg = Config::parse(&format!(
         r#"
 instance_name = "ssh"
-firewall = "nft"
-nft_table = "filter"
-nft_set = "crban_ssh"
+ban_set = "nft:filter,crban_ssh"
 journal_unit = "ssh.service"
 journal_window_secs = 600
 max_occurrence_count = 1
@@ -375,9 +371,7 @@ fn fixture_with_regexp(dir: &tempfile::TempDir, regexp: &str) -> (Config, BanLed
     let cfg = Config::parse(&format!(
         r#"
 instance_name = "ssh"
-firewall = "nft"
-nft_table = "filter"
-nft_set = "crban_ssh"
+ban_set = "nft:filter,crban_ssh"
 journal_unit = "ssh.service"
 journal_window_secs = 600
 max_occurrence_count = 1
@@ -1014,9 +1008,7 @@ fn cycle_config(dir: &tempfile::TempDir) -> Config {
     let toml = format!(
         r#"
 instance_name = "ssh"
-firewall = "nft"
-nft_table = "filter"
-nft_set = "crban_ssh"
+ban_set = "nft:filter,crban_ssh"
 journal_unit = "ssh.service"
 journal_window_secs = 600
 max_occurrence_count = 3
